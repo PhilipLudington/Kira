@@ -12,3 +12,4 @@ examples/*.c
 .test-results.json
 .build-results.json
 
+/RESUME.md
