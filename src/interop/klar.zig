@@ -86,7 +86,7 @@ pub fn kiraToKlarType(kira_type: []const u8) []const u8 {
 /// `module_name` is used for the include guard (e.g., "mylib" -> KIRA_MYLIB_H).
 /// Caller owns the returned slice.
 pub fn generateHeader(allocator: Allocator, module: *const ir.Module, module_name: []const u8) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     // Build unique header guard from module name
@@ -162,7 +162,7 @@ pub fn generateHeader(allocator: Allocator, module: *const ir.Module, module_nam
 /// Generate a Klar extern block that can import functions from a Kira module.
 /// Caller owns the returned slice.
 pub fn generateKlarExternBlock(allocator: Allocator, module: *const ir.Module) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     try appendSlice(allocator, &output, "// Generated Klar extern block for Kira module\n\n");
@@ -479,7 +479,7 @@ fn shouldPassByPointer(type_name: []const u8, module: *const ir.Module) bool {
 /// and the internal kira_int representation. Also emits kira_free().
 /// Caller owns the returned slice.
 pub fn generateLibraryWrappers(allocator: Allocator, module: *const ir.Module) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     try appendSlice(allocator, &output, "\n/* Library API wrappers */\n\n");
@@ -667,7 +667,7 @@ fn emitKlarStringWrappers(allocator: Allocator, output: *std.ArrayListUnmanaged(
 /// The manifest is machine-readable for tooling and AI agents.
 /// Caller owns the returned slice.
 pub fn generateManifestJSON(allocator: Allocator, module: *const ir.Module, module_name: []const u8) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     try appendSlice(allocator, &output, "{\n  \"module\": ");
@@ -1557,7 +1557,7 @@ test "kiraTypeByteSize returns correct sizes" {
 
 test "appendJsonString escapes control characters per RFC 8259" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     defer output.deinit(allocator);
 
     try appendJsonString(allocator, &output, "line1\nline2\ttab\r\x00end");

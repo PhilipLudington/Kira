@@ -6,6 +6,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const toml = @import("toml.zig");
 const project = @import("project.zig");
 
@@ -196,9 +197,9 @@ pub const DependencyResolver = struct {
             .allocator = allocator,
             .cache_dir = cache_dir_copy,
             .project_root = project_root_copy,
-            .resolved = .{},
-            .in_progress = .{},
-            .constraints = .{},
+            .resolved = .empty,
+            .in_progress = .empty,
+            .constraints = .empty,
         };
     }
 
@@ -239,7 +240,7 @@ pub const DependencyResolver = struct {
         }
 
         // Build result list
-        var result = std.ArrayListUnmanaged(ResolvedDependency){};
+        var result = std.ArrayListUnmanaged(ResolvedDependency).empty;
         errdefer {
             for (result.items) |*r| {
                 r.deinit(self.allocator);
@@ -330,7 +331,7 @@ pub const DependencyResolver = struct {
         errdefer self.allocator.free(abs_path);
 
         // Verify directory exists
-        std.fs.cwd().access(abs_path, .{}) catch return error.DependencyNotFound;
+        compat.cwd().access(abs_path, .{}) catch return error.DependencyNotFound;
 
         // Try to read version from kira.toml
         const version = self.readPackageVersion(abs_path);
@@ -351,11 +352,11 @@ pub const DependencyResolver = struct {
 
         // Check if already cached
         const is_cached = blk: {
-            std.fs.cwd().access(pkg_dir, .{}) catch break :blk false;
+            compat.cwd().access(pkg_dir, .{}) catch break :blk false;
             // Verify kira.toml exists in cached dir
             const toml_path = std.fs.path.join(self.allocator, &.{ pkg_dir, "kira.toml" }) catch break :blk false;
             defer self.allocator.free(toml_path);
-            std.fs.cwd().access(toml_path, .{}) catch break :blk false;
+            compat.cwd().access(toml_path, .{}) catch break :blk false;
             break :blk true;
         };
 
@@ -381,7 +382,7 @@ pub const DependencyResolver = struct {
         errdefer self.allocator.free(pkg_dir);
 
         // Check if the package exists in cache
-        std.fs.cwd().access(pkg_dir, .{}) catch return error.DependencyNotFound;
+        compat.cwd().access(pkg_dir, .{}) catch return error.DependencyNotFound;
 
         // Read version and check constraint
         const version = self.readPackageVersion(pkg_dir);
@@ -403,7 +404,7 @@ pub const DependencyResolver = struct {
         const toml_path = std.fs.path.join(self.allocator, &.{ pkg_dir, "kira.toml" }) catch return null;
         defer self.allocator.free(toml_path);
 
-        const file = std.fs.cwd().openFile(toml_path, .{}) catch return null;
+        const file = compat.cwd().openFile(toml_path, .{}) catch return null;
         defer file.close();
 
         const source = file.readToEndAlloc(self.allocator, 1024 * 1024) catch return null;
@@ -421,7 +422,7 @@ pub const DependencyResolver = struct {
         const toml_path = std.fs.path.join(self.allocator, &.{ pkg_dir, "kira.toml" }) catch return error.OutOfMemory;
         defer self.allocator.free(toml_path);
 
-        const file = std.fs.cwd().openFile(toml_path, .{}) catch return;
+        const file = compat.cwd().openFile(toml_path, .{}) catch return;
         defer file.close();
 
         const source = file.readToEndAlloc(self.allocator, 1024 * 1024) catch return;
@@ -461,7 +462,7 @@ pub const DependencyResolver = struct {
         const gop = self.constraints.getOrPut(self.allocator, name) catch return error.OutOfMemory;
         if (!gop.found_existing) {
             gop.key_ptr.* = self.allocator.dupe(u8, name) catch return error.OutOfMemory;
-            gop.value_ptr.* = .{};
+            gop.value_ptr.* = .empty;
         }
         const version_copy = self.allocator.dupe(u8, constraint.version) catch return error.OutOfMemory;
         gop.value_ptr.append(self.allocator, .{
@@ -474,10 +475,10 @@ pub const DependencyResolver = struct {
     fn gitClone(self: *DependencyResolver, url: []const u8, target: []const u8) ResolveError!void {
         // Ensure parent directory exists
         if (std.fs.path.dirname(target)) |parent| {
-            std.fs.cwd().makePath(parent) catch return error.GitCloneFailed;
+            compat.cwd().makePath(parent) catch return error.GitCloneFailed;
         }
 
-        const result = std.process.Child.run(.{
+        const result = compat.Child.run(.{
             .allocator = self.allocator,
             .argv = &.{ "git", "clone", "--depth", "1", url, target },
         }) catch return error.GitCloneFailed;
@@ -496,8 +497,8 @@ pub const DependencyResolver = struct {
         // Check each pair of constraints
         for (constraint_list.items[0 .. constraint_list.items.len - 1], 0..) |a, i| {
             for (constraint_list.items[i + 1 ..]) |b| {
-                const compat = constraintsCompatible(a, b) catch return error.InvalidVersion;
-                if (!compat) return false;
+                const compatible = constraintsCompatible(a, b) catch return error.InvalidVersion;
+                if (!compatible) return false;
             }
         }
 
@@ -650,16 +651,17 @@ test "resolve single path dependency" {
     // Create a temporary directory structure for testing
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
     // Create a package directory with kira.toml
-    tmp.dir.makeDir("mylib") catch {};
+    tmp_cdir.makeDir("mylib") catch {};
     const toml_content = "[package]\nname = \"mylib\"\nversion = \"1.0.0\"\n";
-    const pkg_toml = tmp.dir.createFile("mylib/kira.toml", .{}) catch unreachable;
+    const pkg_toml = tmp_cdir.createFile("mylib/kira.toml", .{}) catch unreachable;
     pkg_toml.writeAll(toml_content) catch unreachable;
     pkg_toml.close();
 
     // Get the tmp dir path
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     const cache_path = std.fs.path.join(allocator, &.{ tmp_path, ".cache" }) catch unreachable;
@@ -701,26 +703,27 @@ test "resolve diamond dependency" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
     // Create shared dependency: "shared" v1.0.0
-    tmp.dir.makeDir("shared") catch {};
-    const shared_toml = tmp.dir.createFile("shared/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("shared") catch {};
+    const shared_toml = tmp_cdir.createFile("shared/kira.toml", .{}) catch unreachable;
     shared_toml.writeAll("[package]\nname = \"shared\"\nversion = \"1.0.0\"\n") catch unreachable;
     shared_toml.close();
 
     // Create "liba" which depends on "shared" ^1.0.0
-    tmp.dir.makeDir("liba") catch {};
-    const liba_toml = tmp.dir.createFile("liba/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("liba") catch {};
+    const liba_toml = tmp_cdir.createFile("liba/kira.toml", .{}) catch unreachable;
     liba_toml.writeAll("[package]\nname = \"liba\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"^1.0.0\"\n") catch unreachable;
     liba_toml.close();
 
     // Create "libb" which also depends on "shared" ^1.0.0
-    tmp.dir.makeDir("libb") catch {};
-    const libb_toml = tmp.dir.createFile("libb/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("libb") catch {};
+    const libb_toml = tmp_cdir.createFile("libb/kira.toml", .{}) catch unreachable;
     libb_toml.writeAll("[package]\nname = \"libb\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"^1.0.0\"\n") catch unreachable;
     libb_toml.close();
 
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     // Use the tmp dir itself as cache so transitive deps can find "shared"
@@ -771,26 +774,27 @@ test "version conflict produces error" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
     // Create "shared" v2.0.0 (only version available)
-    tmp.dir.makeDir("shared") catch {};
-    const shared_toml = tmp.dir.createFile("shared/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("shared") catch {};
+    const shared_toml = tmp_cdir.createFile("shared/kira.toml", .{}) catch unreachable;
     shared_toml.writeAll("[package]\nname = \"shared\"\nversion = \"2.0.0\"\n") catch unreachable;
     shared_toml.close();
 
     // Create "liba" which depends on "shared" ^2.0.0
-    tmp.dir.makeDir("liba") catch {};
-    const liba_toml = tmp.dir.createFile("liba/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("liba") catch {};
+    const liba_toml = tmp_cdir.createFile("liba/kira.toml", .{}) catch unreachable;
     liba_toml.writeAll("[package]\nname = \"liba\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"^2.0.0\"\n") catch unreachable;
     liba_toml.close();
 
     // Create "libb" which depends on "shared" ^1.0.0 (conflict with v2.0.0!)
-    tmp.dir.makeDir("libb") catch {};
-    const libb_toml = tmp.dir.createFile("libb/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("libb") catch {};
+    const libb_toml = tmp_cdir.createFile("libb/kira.toml", .{}) catch unreachable;
     libb_toml.writeAll("[package]\nname = \"libb\"\nversion = \"1.0.0\"\n\n[dependencies]\nshared = \"^1.0.0\"\n") catch unreachable;
     libb_toml.close();
 
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     var resolver = DependencyResolver.init(allocator, tmp_path, tmp_path) catch unreachable;
@@ -824,15 +828,16 @@ test "cached dependency skips download" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
     // Pre-populate cache with "json" package
-    tmp.dir.makeDir("cache") catch {};
-    tmp.dir.makeDir("cache/json") catch {};
-    const json_toml = tmp.dir.createFile("cache/json/kira.toml", .{}) catch unreachable;
+    tmp_cdir.makeDir("cache") catch {};
+    tmp_cdir.makeDir("cache/json") catch {};
+    const json_toml = tmp_cdir.createFile("cache/json/kira.toml", .{}) catch unreachable;
     json_toml.writeAll("[package]\nname = \"json\"\nversion = \"1.5.0\"\n") catch unreachable;
     json_toml.close();
 
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     const cache_path = std.fs.path.join(allocator, &.{ tmp_path, "cache" }) catch unreachable;
@@ -873,8 +878,9 @@ test "dependency not found" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     var resolver = DependencyResolver.init(allocator, tmp_path, tmp_path) catch unreachable;
@@ -899,8 +905,9 @@ test "no source specified" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    const tmp_path = tmp.dir.realpathAlloc(allocator, ".") catch unreachable;
+    const tmp_path = tmp_cdir.realpathAlloc(allocator, ".") catch unreachable;
     defer allocator.free(tmp_path);
 
     var resolver = DependencyResolver.init(allocator, tmp_path, tmp_path) catch unreachable;

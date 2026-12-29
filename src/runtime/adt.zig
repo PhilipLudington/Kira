@@ -181,8 +181,8 @@ pub const TypeRegistry = struct {
 
     pub fn init() TypeRegistry {
         return .{
-            .descriptors = .{},
-            .name_map = .{},
+            .descriptors = .empty,
+            .name_map = .empty,
         };
     }
 

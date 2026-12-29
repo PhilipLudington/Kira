@@ -8,6 +8,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const value_mod = @import("../interpreter/value.zig");
 const root = @import("root.zig");
 
@@ -17,7 +18,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.fs module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // All filesystem functions are effects
@@ -53,7 +54,7 @@ fn fsReadFile(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    const file = std.fs.cwd().openFile(path, .{}) catch |err| {
+    const file = compat.cwd().openFile(path, .{}) catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     };
     defer file.close();
@@ -81,7 +82,7 @@ fn fsWriteFile(ctx: BuiltinContext, args: []const Value) InterpreterError!Value 
         else => return error.TypeMismatch,
     };
 
-    const file = std.fs.cwd().createFile(path, .{}) catch |err| {
+    const file = compat.cwd().createFile(path, .{}) catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     };
     defer file.close();
@@ -105,7 +106,7 @@ fn fsExists(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    const exists = std.fs.cwd().access(path, .{}) != error.FileNotFound;
+    const exists = compat.cwd().access(path, .{}) != error.FileNotFound;
     return Value{ .boolean = exists };
 }
 
@@ -118,7 +119,7 @@ fn fsRemove(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    std.fs.cwd().deleteFile(path) catch |err| {
+    compat.cwd().deleteFile(path) catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     };
 
@@ -141,10 +142,10 @@ fn fsAppendFile(ctx: BuiltinContext, args: []const Value) InterpreterError!Value
         else => return error.TypeMismatch,
     };
 
-    const file = std.fs.cwd().openFile(path, .{ .mode = .write_only }) catch |err| {
+    const file = compat.cwd().openFile(path, .{ .mode = .write_only }) catch |err| {
         if (err == error.FileNotFound) {
             // Create new file if doesn't exist
-            const new_file = std.fs.cwd().createFile(path, .{}) catch |create_err| {
+            const new_file = compat.cwd().createFile(path, .{}) catch |create_err| {
                 return makeError(ctx.allocator, @errorName(create_err));
             };
             defer new_file.close();
@@ -182,12 +183,12 @@ fn fsReadDir(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    var dir = std.fs.cwd().openDir(path, .{ .iterate = true }) catch |err| {
+    var dir = compat.cwd().openDir(path, .{ .iterate = true }) catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     };
     defer dir.close();
 
-    var entries = std.ArrayListUnmanaged(Value){};
+    var entries = std.ArrayListUnmanaged(Value).empty;
     defer entries.deinit(ctx.allocator);
 
     var iter = dir.iterate();
@@ -234,7 +235,7 @@ fn fsIsFile(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    const stat = std.fs.cwd().statFile(path) catch {
+    const stat = compat.cwd().statFile(path) catch {
         return Value{ .boolean = false };
     };
 
@@ -251,7 +252,7 @@ fn fsIsDir(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    var dir = std.fs.cwd().openDir(path, .{}) catch {
+    var dir = compat.cwd().openDir(path, .{}) catch {
         return Value{ .boolean = false };
     };
     dir.close();
@@ -268,7 +269,7 @@ fn fsCreateDir(ctx: BuiltinContext, args: []const Value) InterpreterError!Value 
         else => return error.TypeMismatch,
     };
 
-    std.fs.cwd().makeDir(path) catch |err| {
+    compat.cwd().makeDir(path) catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     };
 

@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const toml = @import("toml.zig");
 
 /// Configuration for a nested package (loaded from a dependency's kira.toml).
@@ -71,13 +72,13 @@ pub const ProjectConfig = struct {
             .package_version = null,
             .package_description = null,
             .package_license = null,
-            .package_authors = .{},
-            .modules = .{},
+            .package_authors = .empty,
+            .modules = .empty,
             .project_root = null,
             .loaded = false,
-            .packages = .{},
-            .dependencies = .{},
-            .exports = .{},
+            .packages = .empty,
+            .dependencies = .empty,
+            .exports = .empty,
         };
     }
 
@@ -134,7 +135,7 @@ pub const ProjectConfig = struct {
     /// Returns true if a config file was found and loaded.
     pub fn loadFromDirectory(self: *ProjectConfig, allocator: Allocator, start_dir: []const u8) !bool {
         // Get absolute path for start_dir
-        const abs_start = std.fs.cwd().realpathAlloc(allocator, start_dir) catch {
+        const abs_start = compat.cwd().realpathAlloc(allocator, start_dir) catch {
             // If start_dir doesn't exist, try current directory
             return self.loadFromDirectory(allocator, ".");
         };
@@ -149,7 +150,7 @@ pub const ProjectConfig = struct {
             defer allocator.free(config_path);
 
             // Try to open and read the config file
-            const file = std.fs.cwd().openFile(config_path, .{}) catch |err| {
+            const file = compat.cwd().openFile(config_path, .{}) catch |err| {
                 switch (err) {
                     error.FileNotFound => {
                         // Try parent directory
@@ -253,7 +254,7 @@ pub const ProjectConfig = struct {
         const config_path = std.fs.path.join(allocator, &.{ package_dir, "kira.toml" }) catch return null;
         defer allocator.free(config_path);
 
-        const file = std.fs.cwd().openFile(config_path, .{}) catch return null;
+        const file = compat.cwd().openFile(config_path, .{}) catch return null;
         defer file.close();
 
         const source = file.readToEndAlloc(allocator, 1024 * 1024) catch return null;
@@ -283,7 +284,7 @@ pub const ProjectConfig = struct {
         var pkg_config = PackageConfig{
             .name = pkg_name, // Take ownership
             .root = try allocator.dupe(u8, package_dir),
-            .modules = .{},
+            .modules = .empty,
         };
         errdefer pkg_config.deinit(allocator);
 
@@ -302,7 +303,7 @@ pub const ProjectConfig = struct {
         // Free remaining parse_result fields we don't use
         // (package_name ownership moved to pkg_config.name, modules transferred above)
         parse_result.package_name = null;
-        parse_result.modules = .{};
+        parse_result.modules = .empty;
         parse_result.deinit(allocator);
         pr_alive = false;
 
@@ -346,7 +347,7 @@ pub const ProjectConfig = struct {
                 }
 
                 // Try as a path within the package (mytool.sub.module -> sub/module.ki)
-                var path_builder = std.ArrayListUnmanaged(u8){};
+                var path_builder = std.ArrayListUnmanaged(u8).empty;
                 for (submodule) |c| {
                     if (c == '.') {
                         path_builder.append(allocator, std.fs.path.sep) catch return null;

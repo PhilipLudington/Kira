@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Kira = @import("Kira");
+const compat = @import("compat");
 
 const Allocator = std.mem.Allocator;
 
@@ -65,15 +66,15 @@ fn compileCAndRun(allocator: Allocator, c_source: []const u8) ![]const u8 {
 
     // Write C source
     {
-        const c_file = std.fs.cwd().createFile(c_path, .{}) catch return error.TempFileError;
+        const c_file = compat.cwd().createFile(c_path, .{}) catch return error.TempFileError;
         defer c_file.close();
         c_file.writeAll(c_source) catch return error.TempFileError;
     }
-    defer std.fs.cwd().deleteFile(c_path) catch {};
+    defer compat.cwd().deleteFile(c_path) catch {};
 
     // Compile: cc -o binary source.c -lm -lgc
     // On macOS with Homebrew, gc.h is under /opt/homebrew/include
-    const cc_result = std.process.Child.run(.{
+    const cc_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{
             "cc", "-o", bin_path, c_path, "-lm",
@@ -86,10 +87,10 @@ fn compileCAndRun(allocator: Allocator, c_source: []const u8) ![]const u8 {
     if (cc_result.term != .Exited or cc_result.term.Exited != 0) {
         return error.CompileFailed;
     }
-    defer std.fs.cwd().deleteFile(bin_path) catch {};
+    defer compat.cwd().deleteFile(bin_path) catch {};
 
     // Run binary and capture stdout
-    const run_result = std.process.Child.run(.{
+    const run_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{bin_path},
     }) catch return error.RunFailed;
@@ -135,7 +136,7 @@ fn interpretAndCapture(allocator: Allocator, source: []const u8) ![]const u8 {
     var interp = Kira.Interpreter.init(allocator, &table);
     defer interp.deinit();
 
-    var capture = std.ArrayListUnmanaged(u8){};
+    var capture = std.ArrayListUnmanaged(u8).empty;
     defer capture.deinit(allocator);
     interp.setStdoutCapture(&capture, allocator);
 
@@ -157,14 +158,14 @@ fn compileCAndRunExpectAbort(allocator: Allocator, c_source: []const u8, extra_f
 
     // Write C source
     {
-        const c_file = std.fs.cwd().createFile(c_path, .{}) catch return error.TempFileError;
+        const c_file = compat.cwd().createFile(c_path, .{}) catch return error.TempFileError;
         defer c_file.close();
         c_file.writeAll(c_source) catch return error.TempFileError;
     }
-    defer std.fs.cwd().deleteFile(c_path) catch {};
+    defer compat.cwd().deleteFile(c_path) catch {};
 
     // Build argv: cc -o bin src -lm -I... -L... -lgc [extra_flags...]
-    var argv_list = std.ArrayListUnmanaged([]const u8){};
+    var argv_list = std.ArrayListUnmanaged([]const u8).empty;
     defer argv_list.deinit(allocator);
     const base_args = [_][]const u8{
         "cc", "-o", bin_path, c_path, "-lm",
@@ -173,7 +174,7 @@ fn compileCAndRunExpectAbort(allocator: Allocator, c_source: []const u8, extra_f
     for (base_args) |a| argv_list.append(allocator, a) catch return error.OutOfMemory;
     for (extra_flags) |f| argv_list.append(allocator, f) catch return error.OutOfMemory;
 
-    const cc_result = std.process.Child.run(.{
+    const cc_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = argv_list.items,
     }) catch return error.CompilerNotFound;
@@ -183,10 +184,10 @@ fn compileCAndRunExpectAbort(allocator: Allocator, c_source: []const u8, extra_f
     if (cc_result.term != .Exited or cc_result.term.Exited != 0) {
         return error.CompileFailed;
     }
-    defer std.fs.cwd().deleteFile(bin_path) catch {};
+    defer compat.cwd().deleteFile(bin_path) catch {};
 
     // Run binary — expect non-zero exit (abort)
-    const run_result = std.process.Child.run(.{
+    const run_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{bin_path},
     }) catch return error.RunFailed;
@@ -220,8 +221,8 @@ fn assertE2E(source: []const u8) !void {
     defer allocator.free(interp_output);
 
     // Trim trailing whitespace for comparison (compiled may add trailing newline)
-    const compiled_trimmed = std.mem.trimRight(u8, compiled_output, "\n\r \t");
-    const interp_trimmed = std.mem.trimRight(u8, interp_output, "\n\r \t");
+    const compiled_trimmed = std.mem.trimEnd(u8, compiled_output, "\n\r \t");
+    const interp_trimmed = std.mem.trimEnd(u8, interp_output, "\n\r \t");
 
     try std.testing.expectEqualStrings(interp_trimmed, compiled_trimmed);
 }
@@ -520,7 +521,7 @@ test "e2e: env_args returns array with program name" {
     };
     defer allocator.free(output);
 
-    try std.testing.expectEqualStrings("done", std.mem.trimRight(u8, output, "\n\r \t"));
+    try std.testing.expectEqualStrings("done", std.mem.trimEnd(u8, output, "\n\r \t"));
 }
 
 // --- Example programs ---
@@ -925,23 +926,23 @@ test "e2e interop: generated C header compiles with cc" {
     // Write header to temp file and verify it compiles
     const h_path = "/tmp/kira_e2e_interop_test.h";
     {
-        const h_file = std.fs.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
+        const h_file = compat.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
         defer h_file.close();
         h_file.writeAll(header) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(h_path) catch {};
+    defer compat.cwd().deleteFile(h_path) catch {};
 
     // Write a minimal C file that includes the header
     const c_path = "/tmp/kira_e2e_interop_test.c";
     {
-        const c_file = std.fs.cwd().createFile(c_path, .{}) catch return error.SkipZigTest;
+        const c_file = compat.cwd().createFile(c_path, .{}) catch return error.SkipZigTest;
         defer c_file.close();
         c_file.writeAll("#include \"kira_e2e_interop_test.h\"\nint main(void) { return 0; }\n") catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(c_path) catch {};
+    defer compat.cwd().deleteFile(c_path) catch {};
 
     // Compile with cc -fsyntax-only
-    const cc_result = std.process.Child.run(.{
+    const cc_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{ "cc", "-fsyntax-only", "-I/tmp", c_path },
     }) catch return error.SkipZigTest;
@@ -989,26 +990,26 @@ test "e2e interop: compiled library with C test harness" {
     // Write header file
     const h_path = "/tmp/kira_e2e_lib_test.h";
     {
-        const h_file = std.fs.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
+        const h_file = compat.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
         defer h_file.close();
         h_file.writeAll(header) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(h_path) catch {};
+    defer compat.cwd().deleteFile(h_path) catch {};
 
     // Write combined library C source (codegen + wrappers)
     const lib_path = "/tmp/kira_e2e_lib_test_lib.c";
     {
-        const lib_file = std.fs.cwd().createFile(lib_path, .{}) catch return error.SkipZigTest;
+        const lib_file = compat.cwd().createFile(lib_path, .{}) catch return error.SkipZigTest;
         defer lib_file.close();
         lib_file.writeAll(c_code) catch return error.SkipZigTest;
         lib_file.writeAll(wrappers) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(lib_path) catch {};
+    defer compat.cwd().deleteFile(lib_path) catch {};
 
     // Write C test harness
     const test_c_path = "/tmp/kira_e2e_lib_test_main.c";
     {
-        const test_file = std.fs.cwd().createFile(test_c_path, .{}) catch return error.SkipZigTest;
+        const test_file = compat.cwd().createFile(test_c_path, .{}) catch return error.SkipZigTest;
         defer test_file.close();
         test_file.writeAll(
             \\#include <stdio.h>
@@ -1023,11 +1024,11 @@ test "e2e interop: compiled library with C test harness" {
             \\
         ) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(test_c_path) catch {};
+    defer compat.cwd().deleteFile(test_c_path) catch {};
 
     // Compile both files together
     const bin_path = "/tmp/kira_e2e_lib_test";
-    const cc_result = std.process.Child.run(.{
+    const cc_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{
             "cc", "-o", bin_path, test_c_path, lib_path,
@@ -1041,10 +1042,10 @@ test "e2e interop: compiled library with C test harness" {
     if (cc_result.term != .Exited or cc_result.term.Exited != 0) {
         return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(bin_path) catch {};
+    defer compat.cwd().deleteFile(bin_path) catch {};
 
     // Run and verify output
-    const run_result = std.process.Child.run(.{
+    const run_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{bin_path},
     }) catch return error.SkipZigTest;
@@ -1055,7 +1056,7 @@ test "e2e interop: compiled library with C test harness" {
         return error.SkipZigTest;
     }
 
-    const output = std.mem.trimRight(u8, run_result.stdout, "\n\r \t");
+    const output = std.mem.trimEnd(u8, run_result.stdout, "\n\r \t");
     defer allocator.free(run_result.stdout);
 
     try std.testing.expectEqualStrings("30\n30", output);
@@ -1100,27 +1101,27 @@ test "e2e interop: cross-language round-trip memory stability" {
     // Write header file
     const h_path = "/tmp/kira_e2e_roundtrip.h";
     {
-        const h_file = std.fs.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
+        const h_file = compat.cwd().createFile(h_path, .{}) catch return error.SkipZigTest;
         defer h_file.close();
         h_file.writeAll(header) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(h_path) catch {};
+    defer compat.cwd().deleteFile(h_path) catch {};
 
     // Write combined library C source (codegen + wrappers)
     const lib_path = "/tmp/kira_e2e_roundtrip_lib.c";
     {
-        const lib_file = std.fs.cwd().createFile(lib_path, .{}) catch return error.SkipZigTest;
+        const lib_file = compat.cwd().createFile(lib_path, .{}) catch return error.SkipZigTest;
         defer lib_file.close();
         lib_file.writeAll(c_code) catch return error.SkipZigTest;
         lib_file.writeAll(wrappers) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(lib_path) catch {};
+    defer compat.cwd().deleteFile(lib_path) catch {};
 
     // C test harness: calls Kira functions 10,000 times via the typed wrapper
     // API (same interface Klar uses), then checks GC heap didn't grow unboundedly.
     const test_c_path = "/tmp/kira_e2e_roundtrip_main.c";
     {
-        const test_file = std.fs.cwd().createFile(test_c_path, .{}) catch return error.SkipZigTest;
+        const test_file = compat.cwd().createFile(test_c_path, .{}) catch return error.SkipZigTest;
         defer test_file.close();
         test_file.writeAll(
             \\#include <stdio.h>
@@ -1162,11 +1163,11 @@ test "e2e interop: cross-language round-trip memory stability" {
             \\
         ) catch return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(test_c_path) catch {};
+    defer compat.cwd().deleteFile(test_c_path) catch {};
 
     // Compile both files together
     const bin_path = "/tmp/kira_e2e_roundtrip";
-    const cc_result = std.process.Child.run(.{
+    const cc_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{
             "cc", "-o", bin_path, test_c_path, lib_path,
@@ -1180,10 +1181,10 @@ test "e2e interop: cross-language round-trip memory stability" {
     if (cc_result.term != .Exited or cc_result.term.Exited != 0) {
         return error.SkipZigTest;
     }
-    defer std.fs.cwd().deleteFile(bin_path) catch {};
+    defer compat.cwd().deleteFile(bin_path) catch {};
 
     // Run and verify no memory growth
-    const run_result = std.process.Child.run(.{
+    const run_result = compat.Child.run(.{
         .allocator = allocator,
         .argv = &.{bin_path},
     }) catch return error.SkipZigTest;
@@ -1194,7 +1195,7 @@ test "e2e interop: cross-language round-trip memory stability" {
         return error.SkipZigTest;
     }
 
-    const output = std.mem.trimRight(u8, run_result.stdout, "\n\r \t");
+    const output = std.mem.trimEnd(u8, run_result.stdout, "\n\r \t");
     defer allocator.free(run_result.stdout);
 
     try std.testing.expectEqualStrings("OK", output);

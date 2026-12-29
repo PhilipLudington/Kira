@@ -98,11 +98,11 @@ pub const TypeChecker = struct {
         return .{
             .allocator = allocator,
             .symbol_table = symbol_table,
-            .diagnostics = .{},
-            .type_env = .{},
+            .diagnostics = .empty,
+            .type_env = .empty,
             .current_return_type = null,
             .current_effect = null,
-            .type_var_substitutions = .{},
+            .type_var_substitutions = .empty,
             .self_type = null,
             .type_lookup_fallback_scope = null,
             .cross_module_error_span = null,
@@ -219,7 +219,7 @@ pub const TypeChecker = struct {
                 const type_alloc = self.typeAllocator();
                 if (self.symbol_table.lookup(g.base)) |sym| {
                     const resolved_sym = self.resolveImportAliasSymbol(sym) orelse sym;
-                    var resolved_args = std.ArrayListUnmanaged(ResolvedType){};
+                    var resolved_args = std.ArrayListUnmanaged(ResolvedType).empty;
                     for (g.type_arguments) |arg| {
                         try resolved_args.append(type_alloc, try self.resolveAstType(arg));
                     }
@@ -240,7 +240,7 @@ pub const TypeChecker = struct {
 
             .function => |f| {
                 const type_alloc = self.typeAllocator();
-                var resolved_params = std.ArrayListUnmanaged(ResolvedType){};
+                var resolved_params = std.ArrayListUnmanaged(ResolvedType).empty;
                 for (f.parameter_types) |param| {
                     try resolved_params.append(type_alloc, try self.resolveAstType(param));
                 }
@@ -260,7 +260,7 @@ pub const TypeChecker = struct {
 
             .tuple => |t| {
                 const type_alloc = self.typeAllocator();
-                var resolved_elements = std.ArrayListUnmanaged(ResolvedType){};
+                var resolved_elements = std.ArrayListUnmanaged(ResolvedType).empty;
                 for (t.element_types) |elem| {
                     try resolved_elements.append(type_alloc, try self.resolveAstType(elem));
                 }
@@ -344,7 +344,7 @@ pub const TypeChecker = struct {
                 const type_alloc = self.typeAllocator();
                 var constraint_names: ?[][]const u8 = null;
                 if (tv.constraints) |constraints| {
-                    var names = std.ArrayListUnmanaged([]const u8){};
+                    var names = std.ArrayListUnmanaged([]const u8).empty;
                     for (constraints) |c| {
                         try names.append(type_alloc, c.trait_name);
                     }
@@ -359,7 +359,7 @@ pub const TypeChecker = struct {
                 if (self.symbol_table.lookupPath(p.segments)) |sym| {
                     const resolved_sym = self.resolveImportAliasSymbol(sym) orelse sym;
                     if (p.generic_args) |args| {
-                        var resolved_args = std.ArrayListUnmanaged(ResolvedType){};
+                        var resolved_args = std.ArrayListUnmanaged(ResolvedType).empty;
                         for (args) |arg| {
                             try resolved_args.append(type_alloc, try self.resolveAstType(arg));
                         }
@@ -497,7 +497,7 @@ pub const TypeChecker = struct {
 
             .tuple_literal => |tl| {
                 const type_alloc = self.typeAllocator();
-                var element_types = std.ArrayListUnmanaged(ResolvedType){};
+                var element_types = std.ArrayListUnmanaged(ResolvedType).empty;
                 for (tl.elements) |elem| {
                     try element_types.append(type_alloc, try self.checkExpression(elem));
                 }
@@ -803,7 +803,7 @@ pub const TypeChecker = struct {
                                         // Create substitution from generic params to concrete args
                                         if (type_def.generic_params) |params| {
                                             const type_alloc = self.typeAllocator();
-                                            var param_names = std.ArrayListUnmanaged([]const u8){};
+                                            var param_names = std.ArrayListUnmanaged([]const u8).empty;
                                             for (params) |gp| {
                                                 try param_names.append(type_alloc, gp.name);
                                             }
@@ -1298,7 +1298,7 @@ pub const TypeChecker = struct {
     }
 
     fn extractExpressionPath(self: *TypeChecker, expr: *const Expression) TypeCheckError!?[][]const u8 {
-        var path = std.ArrayListUnmanaged([]const u8){};
+        var path = std.ArrayListUnmanaged([]const u8).empty;
         if (!(try self.appendExpressionPath(expr, &path))) {
             return null;
         }
@@ -1932,7 +1932,7 @@ pub const TypeChecker = struct {
 
         // Type-check all arguments first
         const type_alloc = self.typeAllocator();
-        var arg_types = std.ArrayListUnmanaged(ResolvedType){};
+        var arg_types = std.ArrayListUnmanaged(ResolvedType).empty;
         for (mc.arguments) |arg| {
             try arg_types.append(type_alloc, try self.checkExpression(arg));
         }
@@ -2160,7 +2160,7 @@ pub const TypeChecker = struct {
 
         // Resolve parameter types
         const type_alloc = self.typeAllocator();
-        var param_types = std.ArrayListUnmanaged(ResolvedType){};
+        var param_types = std.ArrayListUnmanaged(ResolvedType).empty;
         for (closure.parameters) |param| {
             try param_types.append(type_alloc, try self.resolveAstType(param.param_type));
         }
@@ -2330,7 +2330,7 @@ pub const TypeChecker = struct {
 
         // Anonymous record - build tuple of field types
         const type_alloc = self.typeAllocator();
-        var field_types = std.ArrayListUnmanaged(ResolvedType){};
+        var field_types = std.ArrayListUnmanaged(ResolvedType).empty;
         for (rl.fields) |field| {
             try field_types.append(type_alloc, try self.checkExpression(field.value));
         }
@@ -2988,9 +2988,9 @@ pub const TypeChecker = struct {
                 const subject_type = try self.checkExpression(match_stmt.subject);
 
                 // Collect patterns and guard info for exhaustiveness checking
-                var patterns = std.ArrayListUnmanaged(*const Pattern){};
+                var patterns = std.ArrayListUnmanaged(*const Pattern).empty;
                 defer patterns.deinit(self.allocator);
-                var guards = std.ArrayListUnmanaged(bool){};
+                var guards = std.ArrayListUnmanaged(bool).empty;
                 defer guards.deinit(self.allocator);
 
                 for (match_stmt.arms) |arm| {
@@ -3704,7 +3704,7 @@ pub const TypeChecker = struct {
             for (params) |p| {
                 // Collect all constraints: inline (T: Eq) + where clause (where T: Eq)
                 const type_alloc = self.typeAllocator();
-                var all_constraints = std.ArrayListUnmanaged([]const u8){};
+                var all_constraints = std.ArrayListUnmanaged([]const u8).empty;
                 if (p.constraints) |constraints| {
                     for (constraints) |c| {
                         try all_constraints.append(type_alloc, c);
@@ -4160,7 +4160,7 @@ pub const TypeChecker = struct {
     // ========== Helper Functions ==========
 
     fn expandAliasType(self: *TypeChecker, resolved_type: ResolvedType) TypeCheckError!ResolvedType {
-        var visiting: std.AutoHashMapUnmanaged(SymbolId, void) = .{};
+        var visiting: std.AutoHashMapUnmanaged(SymbolId, void) = .empty;
         defer visiting.deinit(self.allocator);
         return self.expandAliasTypeInner(resolved_type, &visiting);
     }
@@ -4256,7 +4256,7 @@ pub const TypeChecker = struct {
     }
 
     fn moduleScopeFromPath(self: *TypeChecker, path: [][]const u8) ?ScopeId {
-        var path_builder = std.ArrayListUnmanaged(u8){};
+        var path_builder = std.ArrayListUnmanaged(u8).empty;
         const alloc = self.typeAllocator();
         for (path, 0..) |segment, i| {
             if (i > 0) path_builder.append(alloc, '.') catch return null;
@@ -4305,7 +4305,7 @@ pub const TypeChecker = struct {
                     }
                 }
 
-                var param_types = std.ArrayListUnmanaged(ResolvedType){};
+                var param_types = std.ArrayListUnmanaged(ResolvedType).empty;
                 for (f.parameter_types) |pt| {
                     try param_types.append(type_alloc, try self.resolveAstTypeInSymbolScope(sym, pt));
                 }
@@ -4534,7 +4534,7 @@ pub const TypeChecker = struct {
 
         // Resolve generic args to ResolvedTypes
         const type_alloc = self.typeAllocator();
-        var resolved_args = std.ArrayListUnmanaged(ResolvedType){};
+        var resolved_args = std.ArrayListUnmanaged(ResolvedType).empty;
         for (generic_args) |arg| {
             try resolved_args.append(type_alloc, try self.resolveAstType(arg));
         }
@@ -4574,7 +4574,7 @@ pub const TypeChecker = struct {
 
         // Instantiate parameter and return types
         const f = func_type.kind.function;
-        var inst_params = std.ArrayListUnmanaged(ResolvedType){};
+        var inst_params = std.ArrayListUnmanaged(ResolvedType).empty;
         for (f.parameter_types) |pt| {
             try inst_params.append(type_alloc, try instantiate_mod.instantiate(type_alloc, pt, &subst));
         }
@@ -4653,7 +4653,7 @@ pub const TypeChecker = struct {
         }
 
         // Resolve generic args and build substitution
-        var resolved_args = std.ArrayListUnmanaged(ResolvedType){};
+        var resolved_args = std.ArrayListUnmanaged(ResolvedType).empty;
         for (generic_args) |arg| {
             try resolved_args.append(type_alloc, try self.resolveAstType(arg));
         }
@@ -4666,7 +4666,7 @@ pub const TypeChecker = struct {
 
         // Instantiate parameter and return types
         const f = func_type.kind.function;
-        var inst_params = std.ArrayListUnmanaged(ResolvedType){};
+        var inst_params = std.ArrayListUnmanaged(ResolvedType).empty;
         for (f.parameter_types) |pt| {
             try inst_params.append(type_alloc, try instantiate_mod.instantiate(type_alloc, pt, &subst));
         }

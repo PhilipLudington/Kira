@@ -22,7 +22,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.assert module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // Boolean assertions

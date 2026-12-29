@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 
 const log = std.log.scoped(.lsp_transport);
 
@@ -42,8 +43,8 @@ pub const Transport = struct {
         };
     }
 
-    /// Create a Transport from std.fs.File handles (for stdin/stdout)
-    pub fn fromFiles(allocator: Allocator, in_file: *std.fs.File, out_file: *std.fs.File) Transport {
+    /// Create a Transport from compat.File handles (for stdin/stdout)
+    pub fn fromFiles(allocator: Allocator, in_file: *compat.File, out_file: *compat.File) Transport {
         return .{
             .allocator = allocator,
             .read_ctx = @ptrCast(in_file),
@@ -54,12 +55,12 @@ pub const Transport = struct {
     }
 
     fn fileRead(ctx: *anyopaque, buf: []u8) anyerror!usize {
-        const file: *std.fs.File = @alignCast(@ptrCast(ctx));
+        const file: *compat.File = @alignCast(@ptrCast(ctx));
         return file.read(buf);
     }
 
     fn fileWrite(ctx: *anyopaque, data: []const u8) anyerror!void {
-        const file: *std.fs.File = @alignCast(@ptrCast(ctx));
+        const file: *compat.File = @alignCast(@ptrCast(ctx));
         return file.writeAll(data);
     }
 
@@ -127,7 +128,7 @@ pub const Transport = struct {
 
             // Parse Content-Length header (case-insensitive prefix)
             if (std.ascii.startsWithIgnoreCase(line, content_length_prefix)) {
-                const value_str = std.mem.trimRight(u8, line[content_length_prefix.len..], " \t");
+                const value_str = std.mem.trimEnd(u8, line[content_length_prefix.len..], " \t");
                 content_length = std.fmt.parseInt(usize, value_str, 10) catch {
                     return TransportError.InvalidContentLength;
                 };
@@ -165,7 +166,7 @@ pub const Transport = struct {
 const TestStream = struct {
     data: []const u8,
     pos: usize = 0,
-    output: std.ArrayListUnmanaged(u8) = .{},
+    output: std.ArrayListUnmanaged(u8) = .empty,
 
     fn readFn(ctx: *anyopaque, buf: []u8) anyerror!usize {
         const self: *TestStream = @alignCast(@ptrCast(ctx));

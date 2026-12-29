@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const value_mod = @import("../interpreter/value.zig");
 const root = @import("root.zig");
 
@@ -16,7 +17,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.io module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // All I/O functions are effects
@@ -46,7 +47,7 @@ fn ioPrint(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         if (ctx.stdout_capture) |capture| {
             capture.appendSlice(ctx.stdout_capture_alloc.?, str) catch return error.OutOfMemory;
         } else {
-            const stdout = std.fs.File.stdout();
+            const stdout = compat.File.stdout();
             stdout.writeAll(str) catch return error.InvalidOperation;
         }
     }
@@ -60,7 +61,7 @@ fn ioPrintln(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (ctx.stdout_capture) |capture| {
         capture.appendSlice(ctx.stdout_capture_alloc.?, "\n") catch return error.OutOfMemory;
     } else {
-        const stdout = std.fs.File.stdout();
+        const stdout = compat.File.stdout();
         stdout.writeAll("\n") catch return error.InvalidOperation;
     }
     return Value{ .void = {} };
@@ -70,10 +71,10 @@ fn ioPrintln(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 fn ioReadLine(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 0) return error.ArityMismatch;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = compat.File.stdin();
 
     // Read byte by byte until we hit a newline
-    var line_buffer = std.ArrayListUnmanaged(u8){};
+    var line_buffer = std.ArrayListUnmanaged(u8).empty;
     defer line_buffer.deinit(ctx.allocator);
 
     var read_buf: [1]u8 = undefined;
@@ -121,7 +122,7 @@ fn ioReadLine(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 
 /// Print to stderr without newline: eprint(args...) -> void
 fn ioEprint(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
-    const stderr = std.fs.File.stderr();
+    const stderr = compat.File.stderr();
 
     for (args) |arg| {
         const str = switch (arg) {
@@ -137,7 +138,7 @@ fn ioEprint(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 /// Print to stderr with newline: eprintln(args...) -> void
 fn ioEprintln(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     _ = try ioEprint(ctx, args);
-    const stderr = std.fs.File.stderr();
+    const stderr = compat.File.stderr();
     stderr.writeAll("\n") catch return error.InvalidOperation;
     return Value{ .void = {} };
 }

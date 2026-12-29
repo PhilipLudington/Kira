@@ -67,7 +67,7 @@ pub fn findSymbolAtPosition(table: *SymbolTable, line: u32, col: u32) ?*const Sy
 
 /// Get hover information for a symbol
 pub fn getHoverContent(allocator: Allocator, symbol: *const Symbol) ![]const u8 {
-    var buf = std.ArrayListUnmanaged(u8){};
+    var buf = std.ArrayListUnmanaged(u8).empty;
     errdefer buf.deinit(allocator);
 
     switch (symbol.kind) {
@@ -131,7 +131,7 @@ pub fn getHoverContent(allocator: Allocator, symbol: *const Symbol) ![]const u8 
 
 /// Find all symbols with the same name (for references)
 pub fn findReferences(allocator: Allocator, table: *SymbolTable, name: []const u8) ![]ReferenceResult {
-    var results = std.ArrayListUnmanaged(ReferenceResult){};
+    var results = std.ArrayListUnmanaged(ReferenceResult).empty;
     errdefer results.deinit(allocator);
 
     const symbols = table.symbols.items;
@@ -156,11 +156,11 @@ pub fn getCompletions(allocator: Allocator, table: *SymbolTable, prefix: []const
 
 /// Position-aware completion: only show symbols defined before cursor_line (1-indexed).
 pub fn getCompletionsAt(allocator: Allocator, table: *SymbolTable, prefix: []const u8, cursor_line: ?u32) ![]CompletionItem {
-    var results = std.ArrayListUnmanaged(CompletionItem){};
+    var results = std.ArrayListUnmanaged(CompletionItem).empty;
     errdefer results.deinit(allocator);
 
     // Track seen names to deduplicate — later definitions (closer to cursor) win
-    var seen = std.StringHashMapUnmanaged(usize){}; // name -> index in results
+    var seen = std.StringHashMapUnmanaged(usize).empty; // name -> index in results
     defer seen.deinit(allocator);
 
     const symbols = table.symbols.items;
@@ -242,7 +242,7 @@ fn getCompletionDetail(allocator: Allocator, sym: *const Symbol) !?[]const u8 {
             return type_str;
         },
         .function => |f| {
-            var buf = std.ArrayListUnmanaged(u8){};
+            var buf = std.ArrayListUnmanaged(u8).empty;
             errdefer buf.deinit(allocator);
             try buf.appendSlice(allocator, "(");
             for (f.parameter_names, 0..) |name, i| {
@@ -271,7 +271,7 @@ fn getCompletionDetail(allocator: Allocator, sym: *const Symbol) !?[]const u8 {
 
 /// Build document symbols from a parsed program's declarations.
 pub fn getDocumentSymbols(allocator: Allocator, program: *const Program) ![]const DocumentSymbol {
-    var results = std.ArrayListUnmanaged(DocumentSymbol){};
+    var results = std.ArrayListUnmanaged(DocumentSymbol).empty;
     errdefer results.deinit(allocator);
 
     for (program.declarations) |decl| {
@@ -296,7 +296,7 @@ fn declToSymbol(allocator: Allocator, decl: *const Declaration) !?DocumentSymbol
             };
         },
         .type_decl => |t| {
-            var children = std.ArrayListUnmanaged(DocumentSymbol){};
+            var children = std.ArrayListUnmanaged(DocumentSymbol).empty;
             errdefer children.deinit(allocator);
 
             switch (t.definition) {
@@ -336,7 +336,7 @@ fn declToSymbol(allocator: Allocator, decl: *const Declaration) !?DocumentSymbol
             };
         },
         .trait_decl => |t| {
-            var children = std.ArrayListUnmanaged(DocumentSymbol){};
+            var children = std.ArrayListUnmanaged(DocumentSymbol).empty;
             errdefer children.deinit(allocator);
 
             for (t.methods) |method| {
@@ -359,7 +359,7 @@ fn declToSymbol(allocator: Allocator, decl: *const Declaration) !?DocumentSymbol
             };
         },
         .impl_block => |impl| {
-            var children = std.ArrayListUnmanaged(DocumentSymbol){};
+            var children = std.ArrayListUnmanaged(DocumentSymbol).empty;
             errdefer children.deinit(allocator);
 
             for (impl.methods) |method| {

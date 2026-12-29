@@ -30,7 +30,7 @@ const bytes_type_name = "Bytes";
 
 /// Create the std.bytes module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "new", root.makeBuiltin("new", &bytesNew));
@@ -79,7 +79,7 @@ fn getData(bytes: Value) ?[]const u8 {
 
 /// Create a Bytes record from raw data
 fn makeBytes(allocator: Allocator, data: []const u8) InterpreterError!Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(allocator, "_data", Value{ .string = data }) catch return error.OutOfMemory;
     fields.put(allocator, "_type", Value{ .string = bytes_type_name }) catch return error.OutOfMemory;
 
@@ -93,7 +93,7 @@ fn makeBytes(allocator: Allocator, data: []const u8) InterpreterError!Value {
 
 /// Create a ByteError record with kind and position
 fn makeByteError(allocator: Allocator, kind: []const u8, position: usize) InterpreterError!Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(allocator, "kind", Value{ .string = kind }) catch return error.OutOfMemory;
     fields.put(allocator, "position", Value{ .integer = @intCast(position) }) catch return error.OutOfMemory;
 

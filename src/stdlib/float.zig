@@ -24,7 +24,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.float module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "to_string", root.makeBuiltin("to_string", &floatToString));

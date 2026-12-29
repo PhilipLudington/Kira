@@ -22,6 +22,7 @@
 //! - Strings: char* cast through intptr_t; concat via malloc+strcat
 
 const std = @import("std");
+const compat = @import("compat");
 const Allocator = std.mem.Allocator;
 const ir = @import("ir/ir.zig");
 const Module = ir.Module;
@@ -54,11 +55,11 @@ pub const CCodeGen = struct {
     pub fn init(allocator: Allocator) CCodeGen {
         return .{
             .allocator = allocator,
-            .output = .{},
+            .output = .empty,
             .indent_level = 0,
             .current_module = null,
-            .string_values = .{},
-            .bool_values = .{},
+            .string_values = .empty,
+            .bool_values = .empty,
         };
     }
 
@@ -1871,7 +1872,8 @@ pub const CCodeGen = struct {
     }
 
     fn writeFmt(self: *CCodeGen, comptime fmt: []const u8, args: anytype) CodeGenError!void {
-        std.fmt.format(self.output.writer(self.allocator), fmt, args) catch return CodeGenError.OutOfMemory;
+        const w = compat.listWriter(&self.output, self.allocator);
+        w.print(fmt, args) catch return CodeGenError.OutOfMemory;
     }
 
     /// Emit a string with C escape sequences for special characters.

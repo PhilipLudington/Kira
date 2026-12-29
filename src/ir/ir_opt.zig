@@ -152,7 +152,7 @@ fn tryFoldCmp(func: *const Function, cmp: Instruction.CmpOp) ?Instruction {
 /// remain at their original indices. Any downstream pass or codegen MUST iterate
 /// per-block instruction lists (not the flat array) to see only live instructions.
 fn eliminateDeadCode(allocator: Allocator, func: *Function) OptError!void {
-    var used = std.AutoArrayHashMapUnmanaged(ValueRef, void){};
+    var used = std.AutoArrayHashMapUnmanaged(ValueRef, void).empty;
     defer used.deinit(allocator);
 
     // Phase 1: Seed with terminator-referenced values
@@ -178,7 +178,7 @@ fn eliminateDeadCode(allocator: Allocator, func: *Function) OptError!void {
     }
 
     // Phase 2: Transitively mark operands of used instructions via worklist
-    var worklist = std.ArrayListUnmanaged(ValueRef){};
+    var worklist = std.ArrayListUnmanaged(ValueRef).empty;
     defer worklist.deinit(allocator);
     // Seed worklist with all initially-used refs
     for (used.keys()) |ref| {

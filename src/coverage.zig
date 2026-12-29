@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast = @import("ast/root.zig");
 const Statement = ast.Statement;
 const Declaration = ast.Declaration;
@@ -36,8 +37,8 @@ pub const CoverageTracker = struct {
     pub fn init(allocator: Allocator, source: []const u8, file_path: []const u8) CoverageTracker {
         return .{
             .allocator = allocator,
-            .line_hits = .{},
-            .coverable_lines = .{},
+            .line_hits = .empty,
+            .coverable_lines = .empty,
             .source = source,
             .file_path = file_path,
         };
@@ -148,7 +149,7 @@ pub const CoverageTracker = struct {
     }
 
     /// Emit a terminal coverage summary.
-    pub fn emitSummary(self: *const CoverageTracker, file: std.fs.File) !void {
+    pub fn emitSummary(self: *const CoverageTracker, file: compat.File) !void {
         const stats = self.getStats();
         var buf: [512]u8 = undefined;
 
@@ -165,7 +166,7 @@ pub const CoverageTracker = struct {
         try file.writeAll(summary);
 
         // Show uncovered lines
-        var uncovered = std.ArrayListUnmanaged(u32){};
+        var uncovered = std.ArrayListUnmanaged(u32).empty;
         defer uncovered.deinit(self.allocator);
 
         var iter = self.coverable_lines.iterator();
@@ -190,7 +191,7 @@ pub const CoverageTracker = struct {
     /// Emit annotated source output showing coverage per line.
     /// Lines marked `+` were executed, `-` were not, and unmarked lines
     /// are not coverable (comments, blank lines, declarations).
-    pub fn emitAnnotatedSource(self: *const CoverageTracker, file: std.fs.File) !void {
+    pub fn emitAnnotatedSource(self: *const CoverageTracker, file: compat.File) !void {
         try file.writeAll("\n--- Annotated Source ---\n");
 
         var line_num: u32 = 1;
@@ -224,7 +225,7 @@ pub const CoverageTracker = struct {
     }
 
     /// Emit a machine-readable JSON coverage report.
-    pub fn emitJson(self: *const CoverageTracker, file: std.fs.File) !void {
+    pub fn emitJson(self: *const CoverageTracker, file: compat.File) !void {
         const stats = self.getStats();
         var buf: [256]u8 = undefined;
 
@@ -240,9 +241,9 @@ pub const CoverageTracker = struct {
         try file.writeAll(summary);
 
         // Collect and sort covered/uncovered lines for deterministic output
-        var covered = std.ArrayListUnmanaged(u32){};
+        var covered = std.ArrayListUnmanaged(u32).empty;
         defer covered.deinit(self.allocator);
-        var uncovered = std.ArrayListUnmanaged(u32){};
+        var uncovered = std.ArrayListUnmanaged(u32).empty;
         defer uncovered.deinit(self.allocator);
 
         var cl_iter = self.coverable_lines.iterator();
@@ -276,7 +277,7 @@ pub const CoverageTracker = struct {
         try file.writeAll("],");
 
         // Collect and sort hit line numbers for deterministic output
-        var hit_lines = std.ArrayListUnmanaged(u32){};
+        var hit_lines = std.ArrayListUnmanaged(u32).empty;
         defer hit_lines.deinit(self.allocator);
         var hits_iter = self.line_hits.iterator();
         while (hits_iter.next()) |entry| {
@@ -296,7 +297,7 @@ pub const CoverageTracker = struct {
     }
 
     /// Write a JSON-escaped string (without surrounding quotes).
-    fn writeJsonString(file: std.fs.File, str: []const u8) !void {
+    fn writeJsonString(file: compat.File, str: []const u8) !void {
         for (str) |c| {
             switch (c) {
                 '"' => try file.writeAll("\\\""),
@@ -365,12 +366,12 @@ test "CoverageTracker emitJson escapes file path" {
     defer tracker.deinit();
 
     // Use a pipe to capture output
-    const pipe = try std.posix.pipe();
-    defer std.posix.close(pipe[0]);
-    const write_file = std.fs.File{ .handle = pipe[1] };
+    const pipe = try compat.pipeFds();
+    defer _ = std.c.close(pipe[0]);
+    const write_file = compat.File{ .handle = pipe[1] };
 
     try tracker.emitJson(write_file);
-    std.posix.close(pipe[1]);
+    _ = std.c.close(pipe[1]);
 
     // Read back
     var output: [1024]u8 = undefined;
@@ -396,12 +397,12 @@ test "CoverageTracker emitAnnotatedSource" {
         .end = .{ .line = 1, .column = 8, .offset = 7 },
     });
 
-    const pipe = try std.posix.pipe();
-    defer std.posix.close(pipe[0]);
-    const write_file = std.fs.File{ .handle = pipe[1] };
+    const pipe = try compat.pipeFds();
+    defer _ = std.c.close(pipe[0]);
+    const write_file = compat.File{ .handle = pipe[1] };
 
     try tracker.emitAnnotatedSource(write_file);
-    std.posix.close(pipe[1]);
+    _ = std.c.close(pipe[1]);
 
     var output: [1024]u8 = undefined;
     const n = try std.posix.read(pipe[0], &output);
@@ -425,12 +426,12 @@ test "CoverageTracker emitSummary with uncovered lines" {
         .end = .{ .line = 10, .column = 10, .offset = 9 },
     });
 
-    const pipe = try std.posix.pipe();
-    defer std.posix.close(pipe[0]);
-    const write_file = std.fs.File{ .handle = pipe[1] };
+    const pipe = try compat.pipeFds();
+    defer _ = std.c.close(pipe[0]);
+    const write_file = compat.File{ .handle = pipe[1] };
 
     try tracker.emitSummary(write_file);
-    std.posix.close(pipe[1]);
+    _ = std.c.close(pipe[1]);
 
     var output: [1024]u8 = undefined;
     const n = try std.posix.read(pipe[0], &output);
@@ -452,12 +453,12 @@ test "CoverageTracker empty source" {
 }
 
 test "writeJsonString escapes control characters" {
-    const pipe = try std.posix.pipe();
-    defer std.posix.close(pipe[0]);
-    const write_file = std.fs.File{ .handle = pipe[1] };
+    const pipe = try compat.pipeFds();
+    defer _ = std.c.close(pipe[0]);
+    const write_file = compat.File{ .handle = pipe[1] };
 
     try CoverageTracker.writeJsonString(write_file, "a\tb\nc");
-    std.posix.close(pipe[1]);
+    _ = std.c.close(pipe[1]);
 
     var output: [64]u8 = undefined;
     const n = try std.posix.read(pipe[0], &output);

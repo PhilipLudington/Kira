@@ -109,7 +109,7 @@ pub fn collectModuleDocs(allocator: Allocator, program: *const Program) !ModuleD
     const summary = if (program.module_doc) |doc| try extractSummary(allocator, doc) else null;
     errdefer if (summary) |text| allocator.free(text);
 
-    var symbols = std.ArrayListUnmanaged(SymbolDoc){};
+    var symbols = std.ArrayListUnmanaged(SymbolDoc).empty;
     errdefer {
         for (symbols.items) |*symbol| {
             symbol.deinit(allocator);
@@ -140,7 +140,7 @@ pub fn collectModuleDocs(allocator: Allocator, program: *const Program) !ModuleD
 /// Render a ModuleDoc as a Markdown page.
 /// Caller owns the returned slice.
 pub fn renderModuleMarkdown(allocator: Allocator, module_doc: ModuleDoc) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     try appendFmt(allocator, &output, "# Module `{s}`\n\n", .{module_doc.module_path});
@@ -175,7 +175,7 @@ pub fn renderModuleMarkdown(allocator: Allocator, module_doc: ModuleDoc) ![]u8 {
 /// Render a top-level index page linking to each module's page.
 /// Caller owns the returned slice.
 pub fn renderProjectIndexMarkdown(allocator: Allocator, project_docs: ProjectDocs) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     if (project_docs.package_name) |package_name| {
@@ -205,7 +205,7 @@ pub fn renderProjectIndexMarkdown(allocator: Allocator, project_docs: ProjectDoc
 /// Generate a JSON search index from project documentation.
 /// Caller owns the returned slice.
 pub fn generateSearchIndexJson(allocator: Allocator, project_docs: ProjectDocs) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     try appendSlice(allocator, &output, "[\n");
@@ -247,7 +247,7 @@ pub fn generateSearchIndexJson(allocator: Allocator, project_docs: ProjectDocs) 
 /// Convert a module path (e.g. "foo.bar") to a page filename (e.g. "foo_bar.md").
 /// Caller owns the returned slice.
 pub fn modulePageFileName(allocator: Allocator, module_path: []const u8) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     for (module_path) |c| {
@@ -286,7 +286,7 @@ fn collectSymbolDoc(allocator: Allocator, decl: *const Declaration) !SymbolDoc {
 fn collectSignatureAndKind(allocator: Allocator, decl: *const Declaration) !struct { []u8, SymbolKind } {
     switch (decl.kind) {
         .function_decl => |f| {
-            var output = std.ArrayListUnmanaged(u8){};
+            var output = std.ArrayListUnmanaged(u8).empty;
             errdefer output.deinit(allocator);
             if (f.is_effect) try appendSlice(allocator, &output, "effect ");
             try appendFmt(allocator, &output, "fn {s}", .{f.name});
@@ -302,7 +302,7 @@ fn collectSignatureAndKind(allocator: Allocator, decl: *const Declaration) !stru
             return .{ try output.toOwnedSlice(allocator), .function };
         },
         .let_decl => |l| {
-            var output = std.ArrayListUnmanaged(u8){};
+            var output = std.ArrayListUnmanaged(u8).empty;
             errdefer output.deinit(allocator);
             try appendFmt(allocator, &output, "let {s}", .{l.name});
             try appendGenericParams(allocator, &output, l.generic_params);
@@ -311,7 +311,7 @@ fn collectSignatureAndKind(allocator: Allocator, decl: *const Declaration) !stru
             return .{ try output.toOwnedSlice(allocator), .value };
         },
         .type_decl => |t| {
-            var output = std.ArrayListUnmanaged(u8){};
+            var output = std.ArrayListUnmanaged(u8).empty;
             errdefer output.deinit(allocator);
             try appendSlice(allocator, &output, "type ");
             try appendFmt(allocator, &output, "{s}", .{t.name});
@@ -361,7 +361,7 @@ fn collectSignatureAndKind(allocator: Allocator, decl: *const Declaration) !stru
             return .{ try output.toOwnedSlice(allocator), .type };
         },
         .trait_decl => |trait_decl| {
-            var output = std.ArrayListUnmanaged(u8){};
+            var output = std.ArrayListUnmanaged(u8).empty;
             errdefer output.deinit(allocator);
             try appendSlice(allocator, &output, "trait ");
             try appendFmt(allocator, &output, "{s}", .{trait_decl.name});
@@ -376,7 +376,7 @@ fn collectSignatureAndKind(allocator: Allocator, decl: *const Declaration) !stru
             return .{ try output.toOwnedSlice(allocator), .trait };
         },
         .const_decl => |const_decl| {
-            var output = std.ArrayListUnmanaged(u8){};
+            var output = std.ArrayListUnmanaged(u8).empty;
             errdefer output.deinit(allocator);
             try appendFmt(allocator, &output, "const {s}: ", .{const_decl.name});
             try appendTypeStr(allocator, &output, const_decl.const_type.*);
@@ -442,7 +442,7 @@ fn extractSummary(allocator: Allocator, docs: []const u8) ![]u8 {
 }
 
 fn anchorForName(allocator: Allocator, name: []const u8) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     for (name) |c| {

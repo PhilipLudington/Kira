@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const root = @import("../root.zig");
 const Transport = @import("transport.zig").Transport;
 const TransportError = @import("transport.zig").TransportError;
@@ -33,8 +34,8 @@ pub const Server = struct {
         };
     }
 
-    /// Create a Server from std.fs.File handles (for stdin/stdout)
-    pub fn fromFiles(allocator: Allocator, in_file: *std.fs.File, out_file: *std.fs.File) Server {
+    /// Create a Server from compat.File handles (for stdin/stdout)
+    pub fn fromFiles(allocator: Allocator, in_file: *compat.File, out_file: *compat.File) Server {
         return .{
             .allocator = allocator,
             .transport = Transport.fromFiles(allocator, in_file, out_file),
@@ -608,14 +609,14 @@ pub const Server = struct {
         const func = func_sym.kind.function;
 
         // Build signature label: "fn name(param1: Type1, param2: Type2) -> ReturnType"
-        var sig_buf = std.ArrayListUnmanaged(u8){};
+        var sig_buf = std.ArrayListUnmanaged(u8).empty;
         try sig_buf.appendSlice(alloc, "fn ");
         try sig_buf.appendSlice(alloc, func_sym.name);
         try sig_buf.appendSlice(alloc, "(");
 
         // Track parameter label offsets for parameter info
         const ParamLabel = struct { start: usize, end: usize };
-        var param_labels = std.ArrayListUnmanaged(ParamLabel){};
+        var param_labels = std.ArrayListUnmanaged(ParamLabel).empty;
 
         for (func.parameter_names, 0..) |name, i| {
             if (i > 0) try sig_buf.appendSlice(alloc, ", ");
@@ -875,7 +876,7 @@ pub const Server = struct {
 
 /// Dynamically-sized JSON string builder
 const JsonBuf = struct {
-    buf: std.ArrayListUnmanaged(u8) = .{},
+    buf: std.ArrayListUnmanaged(u8) = .empty,
     alloc: Allocator,
 
     fn init(alloc: Allocator) JsonBuf {
@@ -1010,7 +1011,7 @@ fn appendDocumentSymbol(buf: *JsonBuf, sym: *const types.DocumentSymbol) !void {
 const TestStream = struct {
     data: []const u8,
     pos: usize = 0,
-    output: std.ArrayListUnmanaged(u8) = .{},
+    output: std.ArrayListUnmanaged(u8) = .empty,
 
     fn readFn(ctx: *anyopaque, buf: []u8) anyerror!usize {
         const self: *TestStream = @alignCast(@ptrCast(ctx));

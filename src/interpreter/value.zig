@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast = @import("../ast/root.zig");
 const Statement = ast.Statement;
 const Expression = ast.Expression;
@@ -537,8 +538,8 @@ pub const Value = union(enum) {
 
     /// Convert value to a string (allocates)
     pub fn toString(self: Value, allocator: Allocator) ![]const u8 {
-        var list = std.ArrayListUnmanaged(u8){};
-        try self.write(list.writer(allocator));
+        var list = std.ArrayListUnmanaged(u8).empty;
+        try self.write(compat.listWriter(&list, allocator));
         return list.toOwnedSlice(allocator);
     }
 
@@ -664,7 +665,7 @@ pub const Environment = struct {
         return .{
             .allocator = allocator,
             .parent = null,
-            .bindings = .{},
+            .bindings = .empty,
         };
     }
 
@@ -673,7 +674,7 @@ pub const Environment = struct {
         return .{
             .allocator = allocator,
             .parent = parent,
-            .bindings = .{},
+            .bindings = .empty,
         };
     }
 

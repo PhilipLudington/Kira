@@ -21,7 +21,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.builder module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "new", root.makeBuiltin("new", &builderNew));
@@ -50,7 +50,7 @@ const builder_type_name = "StringBuilder";
 fn builderNew(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 0) return error.ArityMismatch;
 
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = "" }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 
@@ -102,7 +102,7 @@ fn builderAppend(ctx: BuiltinContext, args: []const Value) InterpreterError!Valu
     @memcpy(new_buffer[current_buffer.len..], str_to_append);
 
     // Create new builder record with updated buffer
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = new_buffer }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 
@@ -137,7 +137,7 @@ fn builderAppendChar(ctx: BuiltinContext, args: []const Value) InterpreterError!
     @memcpy(new_buffer[current_buffer.len..], char_buf[0..char_len]);
 
     // Create new builder record with updated buffer
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = new_buffer }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 
@@ -172,7 +172,7 @@ fn builderAppendInt(ctx: BuiltinContext, args: []const Value) InterpreterError!V
     @memcpy(new_buffer[current_buffer.len..], int_slice);
 
     // Create new builder record with updated buffer
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = new_buffer }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 
@@ -208,7 +208,7 @@ fn builderAppendFloat(ctx: BuiltinContext, args: []const Value) InterpreterError
     @memcpy(new_buffer[current_buffer.len..], float_slice);
 
     // Create new builder record with updated buffer
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = new_buffer }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 
@@ -238,7 +238,7 @@ fn builderClear(ctx: BuiltinContext, args: []const Value) InterpreterError!Value
     if (!isBuilder(args[0])) return error.TypeMismatch;
 
     // Create new empty builder
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_buffer", Value{ .string = "" }) catch return error.OutOfMemory;
     fields.put(ctx.allocator, "_type", Value{ .string = builder_type_name }) catch return error.OutOfMemory;
 

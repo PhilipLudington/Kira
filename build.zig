@@ -28,6 +28,12 @@ pub fn build(b: *std.Build) void {
     // to our consumers. We must give it a name because a Zig package can expose
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
+    // Compatibility shim for Zig 0.16 API removals, shared by root and main.
+    const compat_mod = b.addModule("compat", .{
+        .root_source_file = b.path("src/compat.zig"),
+        .target = target,
+    });
+
     const mod = b.addModule("Kira", .{
         // The root source file is the "entry point" of this module. Users of
         // this module will only be able to access public declarations contained
@@ -39,6 +45,9 @@ pub fn build(b: *std.Build) void {
         // Later on we'll use this module as the root module of a test executable
         // which requires us to specify a target.
         .target = target,
+        .imports = &.{
+            .{ .name = "compat", .module = compat_mod },
+        },
     });
 
     // Here we define an executable. An executable needs to have a root module
@@ -79,6 +88,7 @@ pub fn build(b: *std.Build) void {
                 // can be extremely useful in case of collisions (which can happen
                 // importing modules from different packages).
                 .{ .name = "Kira", .module = mod },
+                .{ .name = "compat", .module = compat_mod },
             },
         }),
     });
@@ -143,6 +153,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "Kira", .module = mod },
+                .{ .name = "compat", .module = compat_mod },
             },
         }),
     });

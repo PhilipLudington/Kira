@@ -38,7 +38,7 @@ pub fn instantiate(
 
         // Instantiated types - substitute in type arguments
         .instantiated => |inst| {
-            var new_args = std.ArrayListUnmanaged(ResolvedType){};
+            var new_args = std.ArrayListUnmanaged(ResolvedType).empty;
             for (inst.type_arguments) |arg| {
                 try new_args.append(allocator, try instantiate(allocator, arg, substitution));
             }
@@ -54,7 +54,7 @@ pub fn instantiate(
 
         // Function types - substitute in parameter and return types
         .function => |f| {
-            var new_params = std.ArrayListUnmanaged(ResolvedType){};
+            var new_params = std.ArrayListUnmanaged(ResolvedType).empty;
             for (f.parameter_types) |param| {
                 try new_params.append(allocator, try instantiate(allocator, param, substitution));
             }
@@ -74,7 +74,7 @@ pub fn instantiate(
 
         // Tuple types - substitute in element types
         .tuple => |t| {
-            var new_elements = std.ArrayListUnmanaged(ResolvedType){};
+            var new_elements = std.ArrayListUnmanaged(ResolvedType).empty;
             for (t.element_types) |elem| {
                 try new_elements.append(allocator, try instantiate(allocator, elem, substitution));
             }
@@ -180,7 +180,7 @@ pub fn collectTypeVariables(
     allocator: Allocator,
     resolved_type: ResolvedType,
 ) ![]const []const u8 {
-    var vars = std.ArrayListUnmanaged([]const u8){};
+    var vars = std.ArrayListUnmanaged([]const u8).empty;
 
     try collectTypeVariablesRecursive(allocator, resolved_type, &vars);
 

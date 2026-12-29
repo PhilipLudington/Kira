@@ -20,7 +20,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.list module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // Construction
@@ -163,7 +163,7 @@ fn listMap(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     };
 
     // Convert list to array, apply function, convert back
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -189,7 +189,7 @@ fn listFilter(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -243,7 +243,7 @@ fn listFoldRight(ctx: BuiltinContext, args: []const Value) InterpreterError!Valu
     };
 
     // Collect elements first (need to traverse right-to-left)
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -310,7 +310,7 @@ fn listParallelMap(ctx: BuiltinContext, args: []const Value) InterpreterError!Va
     if (func.is_effect) return error.InvalidOperation;
 
     // Collect list elements into array
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -326,7 +326,7 @@ fn listParallelMap(ctx: BuiltinContext, args: []const Value) InterpreterError!Va
     const use_sequential = elements.items.len < parallel_threshold or func.body == .ast_body;
 
     if (use_sequential) {
-        var results = std.ArrayListUnmanaged(Value){};
+        var results = std.ArrayListUnmanaged(Value).empty;
         defer results.deinit(ctx.allocator);
 
         for (elements.items) |elem| {
@@ -336,53 +336,16 @@ fn listParallelMap(ctx: BuiltinContext, args: []const Value) InterpreterError!Va
         return buildList(ctx.allocator, results.items);
     }
 
-    // Parallel processing using thread pool (only for builtin functions)
-    const results = ctx.allocator.alloc(Value, elements.items.len) catch return error.OutOfMemory;
-    defer ctx.allocator.free(results);
+    // TODO(0.16): restore parallelism when std.Thread.Pool returns or use compat.
+    // Fallback: sequential execution.
+    var results = std.ArrayListUnmanaged(Value).empty;
+    defer results.deinit(ctx.allocator);
 
-    // Initialize results to avoid undefined behavior
-    @memset(results, Value{ .void = {} });
-
-    var pool: std.Thread.Pool = undefined;
-    pool.init(.{
-        .allocator = ctx.allocator,
-    }) catch return error.OutOfMemory;
-    defer pool.deinit();
-
-    // Track if any work item failed
-    var had_error = std.atomic.Value(bool).init(false);
-
-    // WaitGroup for synchronization
-    var wg: std.Thread.WaitGroup = .{};
-
-    for (elements.items, 0..) |elem, i| {
-        pool.spawnWg(&wg, struct {
-            fn work(
-                work_ctx: BuiltinContext,
-                work_func: Value.FunctionValue,
-                input: Value,
-                output: *Value,
-                err_flag: *std.atomic.Value(bool),
-            ) void {
-                if (err_flag.load(.acquire)) return; // Early exit if error occurred
-
-                const result = work_ctx.callFunction(work_func, &.{input}) catch {
-                    err_flag.store(true, .release);
-                    return;
-                };
-                output.* = result;
-            }
-        }.work, .{ ctx, func, elem, &results[i], &had_error });
+    for (elements.items) |elem| {
+        const result = try ctx.callFunction(func, &.{elem});
+        results.append(ctx.allocator, result) catch return error.OutOfMemory;
     }
-
-    // Wait for all work to complete
-    pool.waitAndWork(&wg);
-
-    if (had_error.load(.acquire)) {
-        return error.InvalidOperation;
-    }
-
-    return buildList(ctx.allocator, results);
+    return buildList(ctx.allocator, results.items);
 }
 
 /// Parallel filter: keep elements matching a PURE predicate in parallel
@@ -402,7 +365,7 @@ fn listParallelFilter(ctx: BuiltinContext, args: []const Value) InterpreterError
     if (func.is_effect) return error.InvalidOperation;
 
     // Collect list elements into array
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -418,7 +381,7 @@ fn listParallelFilter(ctx: BuiltinContext, args: []const Value) InterpreterError
     const use_sequential = elements.items.len < parallel_threshold or func.body == .ast_body;
 
     if (use_sequential) {
-        var results = std.ArrayListUnmanaged(Value){};
+        var results = std.ArrayListUnmanaged(Value).empty;
         defer results.deinit(ctx.allocator);
 
         for (elements.items) |elem| {
@@ -430,52 +393,14 @@ fn listParallelFilter(ctx: BuiltinContext, args: []const Value) InterpreterError
         return buildList(ctx.allocator, results.items);
     }
 
-    // Parallel processing: compute predicates in parallel (only for builtin functions)
-    const keep_flags = ctx.allocator.alloc(bool, elements.items.len) catch return error.OutOfMemory;
-    defer ctx.allocator.free(keep_flags);
-    @memset(keep_flags, false);
-
-    var pool: std.Thread.Pool = undefined;
-    pool.init(.{
-        .allocator = ctx.allocator,
-    }) catch return error.OutOfMemory;
-    defer pool.deinit();
-
-    var had_error = std.atomic.Value(bool).init(false);
-    var wg: std.Thread.WaitGroup = .{};
-
-    for (elements.items, 0..) |elem, i| {
-        pool.spawnWg(&wg, struct {
-            fn work(
-                work_ctx: BuiltinContext,
-                work_func: Value.FunctionValue,
-                input: Value,
-                output: *bool,
-                err_flag: *std.atomic.Value(bool),
-            ) void {
-                if (err_flag.load(.acquire)) return;
-
-                const result = work_ctx.callFunction(work_func, &.{input}) catch {
-                    err_flag.store(true, .release);
-                    return;
-                };
-                output.* = result.isTruthy();
-            }
-        }.work, .{ ctx, func, elem, &keep_flags[i], &had_error });
-    }
-
-    pool.waitAndWork(&wg);
-
-    if (had_error.load(.acquire)) {
-        return error.InvalidOperation;
-    }
-
-    // Collect kept elements (preserving order)
-    var results = std.ArrayListUnmanaged(Value){};
+    // TODO(0.16): restore parallelism when std.Thread.Pool returns or use compat.
+    // Fallback: sequential execution.
+    var results = std.ArrayListUnmanaged(Value).empty;
     defer results.deinit(ctx.allocator);
 
-    for (elements.items, 0..) |elem, i| {
-        if (keep_flags[i]) {
+    for (elements.items) |elem| {
+        const predicate_result = try ctx.callFunction(func, &.{elem});
+        if (predicate_result.isTruthy()) {
             results.append(ctx.allocator, elem) catch return error.OutOfMemory;
         }
     }
@@ -501,7 +426,7 @@ fn listParallelFold(ctx: BuiltinContext, args: []const Value) InterpreterError!V
     if (func.is_effect) return error.InvalidOperation;
 
     // Collect list elements into array
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -529,69 +454,13 @@ fn listParallelFold(ctx: BuiltinContext, args: []const Value) InterpreterError!V
         return acc;
     }
 
-    // Parallel reduction strategy (only for builtin functions):
-    // 1. Divide list into chunks (one per CPU)
-    // 2. Each thread reduces its chunk sequentially
-    // 3. Final reduction of partial results
-    const cpu_count = std.Thread.getCpuCount() catch 1;
-    const num_chunks = @min(cpu_count, elements.items.len);
-    const chunk_size = (elements.items.len + num_chunks - 1) / num_chunks;
-
-    const partial_results = ctx.allocator.alloc(Value, num_chunks) catch return error.OutOfMemory;
-    defer ctx.allocator.free(partial_results);
-    @memset(partial_results, args[1]); // Initialize with identity
-
-    var pool: std.Thread.Pool = undefined;
-    pool.init(.{
-        .allocator = ctx.allocator,
-    }) catch return error.OutOfMemory;
-    defer pool.deinit();
-
-    var had_error = std.atomic.Value(bool).init(false);
-    var wg: std.Thread.WaitGroup = .{};
-
-    for (0..num_chunks) |chunk_idx| {
-        const start = chunk_idx * chunk_size;
-        const end = @min(start + chunk_size, elements.items.len);
-
-        if (start >= elements.items.len) break;
-
-        pool.spawnWg(&wg, struct {
-            fn work(
-                work_ctx: BuiltinContext,
-                work_func: Value.FunctionValue,
-                items: []const Value,
-                init_val: Value,
-                output: *Value,
-                err_flag: *std.atomic.Value(bool),
-            ) void {
-                if (err_flag.load(.acquire)) return;
-
-                var acc = init_val;
-                for (items) |item| {
-                    acc = work_ctx.callFunction(work_func, &.{ acc, item }) catch {
-                        err_flag.store(true, .release);
-                        return;
-                    };
-                }
-                output.* = acc;
-            }
-        }.work, .{ ctx, func, elements.items[start..end], args[1], &partial_results[chunk_idx], &had_error });
+    // TODO(0.16): restore parallelism when std.Thread.Pool returns or use compat.
+    // Fallback: sequential execution.
+    var acc = args[1];
+    for (elements.items) |elem| {
+        acc = try ctx.callFunction(func, &.{ acc, elem });
     }
-
-    pool.waitAndWork(&wg);
-
-    if (had_error.load(.acquire)) {
-        return error.InvalidOperation;
-    }
-
-    // Final reduction of partial results
-    var result = args[1];
-    for (partial_results) |partial| {
-        result = try ctx.callFunction(func, &.{ result, partial });
-    }
-
-    return result;
+    return acc;
 }
 
 // ============================================================================
@@ -721,7 +590,7 @@ fn listAppend(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 2) return error.ArityMismatch;
 
     // Collect existing list elements
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -746,7 +615,7 @@ fn listConcat(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 2) return error.ArityMismatch;
 
     // Collect first list elements
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[0];
@@ -771,7 +640,7 @@ fn listConcat(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 fn listFlatten(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 1) return error.ArityMismatch;
 
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var outer = args[0];
@@ -802,7 +671,7 @@ fn listTake(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
         else => return error.TypeMismatch,
     };
 
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var current = args[1];
@@ -842,7 +711,7 @@ fn listDrop(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 fn listZip(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 2) return error.ArityMismatch;
 
-    var elements = std.ArrayListUnmanaged(Value){};
+    var elements = std.ArrayListUnmanaged(Value).empty;
     defer elements.deinit(ctx.allocator);
 
     var list1 = args[0];

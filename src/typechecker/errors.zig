@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast = @import("../ast/root.zig");
 const types = @import("types.zig");
 
@@ -55,7 +56,7 @@ pub const Diagnostic = struct {
     pub fn format(
         self: Diagnostic,
         comptime _: []const u8,
-        _: std.fmt.FormatOptions,
+        _: anytype,
         writer: anytype,
     ) !void {
         try writer.print("{s}: {s} at {d}:{d}\n", .{
@@ -136,10 +137,10 @@ pub const DiagnosticBuilder = struct {
     pub fn init(allocator: Allocator, span: Span, kind: DiagnosticKind) DiagnosticBuilder {
         return .{
             .allocator = allocator,
-            .message_parts = .{},
+            .message_parts = .empty,
             .span = span,
             .kind = kind,
-            .related = .{},
+            .related = .empty,
         };
     }
 
@@ -162,7 +163,7 @@ pub const DiagnosticBuilder = struct {
 
     /// Write a type name to the message
     pub fn writeType(self: *DiagnosticBuilder, resolved_type: ResolvedType) !void {
-        try resolved_type.writeTypeName(self.message_parts.writer(self.allocator));
+        try resolved_type.writeTypeName(compat.listWriter(&self.message_parts, self.allocator));
     }
 
     /// Add related information
@@ -429,8 +430,8 @@ test "diagnostic formatting" {
     };
 
     var buf: [256]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try diag.format("", .{}, fbs.writer());
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try diag.format("", .{}, &fbs);
     const output = fbs.getWritten();
     try std.testing.expect(std.mem.indexOf(u8, output, "error") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "test error message") != null);

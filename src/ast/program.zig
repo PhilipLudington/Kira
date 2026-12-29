@@ -62,7 +62,7 @@ pub const Program = struct {
 
     /// Get all public declarations
     pub fn publicDeclarations(self: Program, allocator: std.mem.Allocator) ![]Declaration {
-        var result = std.ArrayListUnmanaged(Declaration){};
+        var result = std.ArrayListUnmanaged(Declaration).empty;
         errdefer result.deinit(allocator);
 
         for (self.declarations) |decl| {

@@ -11,6 +11,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast_types = @import("../ast/types.zig");
 const tc_types = @import("../typechecker/types.zig");
 
@@ -46,10 +47,10 @@ pub const Module = struct {
     pub fn init(backing_allocator: Allocator) Module {
         return .{
             .arena = std.heap.ArenaAllocator.init(backing_allocator),
-            .functions = .{},
-            .constants = .{},
-            .type_decls = .{},
-            .function_map = .{},
+            .functions = .empty,
+            .constants = .empty,
+            .type_decls = .empty,
+            .function_map = .empty,
         };
     }
 
@@ -161,8 +162,8 @@ pub const Function = struct {
             .captures = &.{},
             .is_effect = false,
             .is_memoized = false,
-            .blocks = .{},
-            .instructions = .{},
+            .blocks = .empty,
+            .instructions = .empty,
             .entry_block = 0,
         };
     }
@@ -184,7 +185,7 @@ pub const Function = struct {
         const id: BlockId = @intCast(self.blocks.items.len);
         try self.blocks.append(allocator, BasicBlock{
             .id = id,
-            .instructions = .{},
+            .instructions = .empty,
             .terminator = .{ .unreachable_term = {} },
         });
         return id;
@@ -835,9 +836,9 @@ test "Instruction dump produces readable output" {
     _ = try module.addFunction(func);
 
     // Dump to buffer and verify it contains expected strings
-    var buf = std.ArrayListUnmanaged(u8){};
+    var buf = std.ArrayListUnmanaged(u8).empty;
     defer buf.deinit(backing);
-    try module.dump(buf.writer(backing));
+    try module.dump(compat.listWriter(&buf, backing));
 
     const output = buf.items;
     try std.testing.expect(std.mem.indexOf(u8, output, "const_int 10") != null);
@@ -1055,9 +1056,9 @@ test "Module dump round-trip" {
     _ = try module.addFunction(func);
 
     // Dump and check it doesn't crash / produces output
-    var buf = std.ArrayListUnmanaged(u8){};
+    var buf = std.ArrayListUnmanaged(u8).empty;
     defer buf.deinit(backing);
-    try module.dump(buf.writer(backing));
+    try module.dump(compat.listWriter(&buf, backing));
     try std.testing.expect(buf.items.len > 0);
     try std.testing.expect(std.mem.indexOf(u8, buf.items, "Option") != null);
     try std.testing.expect(std.mem.indexOf(u8, buf.items, "MAX") != null);
