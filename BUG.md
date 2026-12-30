@@ -1,4 +1,5 @@
 # Kira Compiler Bugs
+<!-- format: bug 1 -->
 
 ## [x] Bug 1: Cross-module type imports fail to resolve
 
