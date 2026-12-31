@@ -3545,3 +3545,25 @@ test "buildFile --lib end-to-end with mixed types" {
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"string\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"bool\"") != null);
 }
+
+test "main survives writing to a closed pipe" {
+    const fds = try compat.pipeFds();
+    _ = std.c.close(fds[0]);
+
+    const pid = try compat.posixFork();
+    if (pid == 0) {
+        // The test runner handles SIGPIPE itself; a fresh process does not.
+        const default_action: std.posix.Sigaction = .{
+            .handler = .{ .handler = std.posix.SIG.DFL },
+            .mask = std.posix.sigemptyset(),
+            .flags = 0,
+        };
+        std.posix.sigaction(.PIPE, &default_action, null);
+        _ = std.c.dup2(fds[1], std.posix.STDOUT_FILENO);
+        const argv = [_][*:0]const u8{ "kira", "--help" };
+        main(.{ .environ = .empty, .args = .{ .vector = &argv } }) catch std.c._exit(1);
+        std.c._exit(0);
+    }
+    _ = std.c.close(fds[1]);
+    try std.testing.expectEqual(@as(i32, 0), compat.posixWaitpid(pid));
+}

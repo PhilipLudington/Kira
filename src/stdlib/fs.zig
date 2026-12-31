@@ -339,3 +339,57 @@ test "fs is_dir" {
     const is_file_dir = try fsIsDir(ctx, &.{Value{ .string = "src/stdlib/fs.zig" }});
     try std.testing.expect(!is_file_dir.boolean);
 }
+
+/// The lowest free descriptor number; it rises when a call leaks one.
+fn lowestFreeDescriptor() !std.posix.fd_t {
+    const file = try compat.cwd().openFile("/dev/null", .{});
+    defer file.close();
+    return file.handle;
+}
+
+test "is_dir releases its descriptor" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ctx = testCtx(arena.allocator());
+    const src = Value{ .string = "src" };
+
+    const free_before = try lowestFreeDescriptor();
+    for (0..5) |_| {
+        try std.testing.expect((try fsIsDir(ctx, &.{src})).boolean);
+    }
+    try std.testing.expectEqual(free_before, try lowestFreeDescriptor());
+}
+
+test "read_dir releases its descriptors" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ctx = testCtx(arena.allocator());
+    const src = Value{ .string = "src" };
+
+    const free_before = try lowestFreeDescriptor();
+    for (0..5) |_| {
+        const listing = try fsReadDir(ctx, &.{src});
+        try std.testing.expect(listing.ok.* == .cons);
+    }
+    try std.testing.expectEqual(free_before, try lowestFreeDescriptor());
+}
+
+test "exists is true for a file in a folder without permission" {
+    // Root ignores folder permissions, so there is nothing to test.
+    if (std.c.geteuid() == 0) return error.SkipZigTest;
+
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const locked_path = try std.fmt.allocPrintSentinel(allocator, ".zig-cache/tmp/{s}/locked", .{&tmp.sub_path}, 0);
+    defer allocator.free(locked_path);
+    const file_path = try std.fmt.allocPrint(allocator, "{s}/f", .{locked_path});
+    defer allocator.free(file_path);
+    try compat.cwd().makeDir(locked_path);
+    try compat.cwd().writeFile(.{ .sub_path = file_path, .data = "x" });
+
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(locked_path, 0));
+    defer _ = std.c.chmod(locked_path, 0o755);
+    const exists = try fsExists(testCtx(allocator), &.{Value{ .string = file_path }});
+    try std.testing.expect(exists.boolean);
+}

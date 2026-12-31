@@ -1272,3 +1272,57 @@ test "http_request returns an error when the read times out" {
     try std.testing.expectEqualStrings("read failed", failure.fields.?.tuple[0].string);
     try std.testing.expect(server.is_ok);
 }
+
+test "host names with an underscore reach the system resolver" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ctx = testCtx(arena.allocator());
+    defer closeAllHandles();
+    _, const port = try testListen(ctx);
+
+    // Whether the name resolves depends on the system; refusing to look it up does not.
+    if (connectToHost("my_service.localhost", port)) |stream| {
+        stream.close(blockingIo());
+    } else |err| {
+        try std.testing.expect(err != error.InvalidHostName);
+    }
+}
+
+const huge_content_length = "Content-Length: 18446744073709551615\r\n\r\n";
+
+test "read refuses a Content-Length that overflows" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ctx = testCtx(arena.allocator());
+    defer closeAllHandles();
+    const listener, const port = try testListen(ctx);
+
+    const address: net.IpAddress = .{ .ip4 = .loopback(port) };
+    const client = try address.connect(blockingIo(), .{ .mode = .stream });
+    defer client.close(blockingIo());
+    var writer = client.writer(blockingIo(), &.{});
+    try writer.interface.writeAll("POST / HTTP/1.1\r\n" ++ huge_content_length);
+
+    const accepted = try netAccept(ctx, &.{listener});
+    const request = try netRead(ctx, &.{accepted.ok.*});
+    try std.testing.expectEqualStrings("request_too_large", request.err.string);
+}
+
+test "http_request refuses a Content-Length that overflows" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const ctx = testCtx(arena.allocator());
+    defer closeAllHandles();
+
+    const listener, const port = try testListen(ctx);
+    var server = LoopbackServer{ .listener = listener, .response = "HTTP/1.1 200 OK\r\n" ++ huge_content_length };
+    const thread = try std.Thread.spawn(.{}, LoopbackServer.run, .{&server});
+
+    const url = try std.fmt.allocPrint(arena.allocator(), "http://127.0.0.1:{d}/", .{port});
+    const request = try testRequest(arena.allocator(), url, "", 5000);
+    const response = netHttpRequest(ctx, &.{request});
+    thread.join();
+
+    const failure = (try response).err.variant;
+    try std.testing.expectEqualStrings("InvalidResponse", failure.name);
+}

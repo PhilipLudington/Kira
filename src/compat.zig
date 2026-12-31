@@ -1406,3 +1406,106 @@ test "deleteTree removes nested directories" {
     try cwd().deleteTree(tree_path);
     try std.testing.expectError(error.FileNotFound, cwd().access(tree_path, .{}));
 }
+
+test "createFile leaves permissions to the umask" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "shared.txt");
+    defer allocator.free(file_path);
+
+    const old_mask = std.c.umask(0o002);
+    defer _ = std.c.umask(old_mask);
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "x" });
+
+    const stat = try tmp.dir.statFile(std.testing.io, "shared.txt", .{});
+    try std.testing.expectEqual(@as(std.c.mode_t, 0o664), stat.permissions.toMode() & 0o777);
+}
+
+test "failed calls keep the error names of Zig 0.15" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const missing_parent = try testPath(allocator, &tmp, "no/such");
+    defer allocator.free(missing_parent);
+    const dir_path = std.fs.path.dirname(std.fs.path.dirname(missing_parent).?).?;
+
+    try std.testing.expectError(error.FileNotFound, cwd().makeDir(missing_parent));
+    try std.testing.expectError(error.IsDir, cwd().deleteFile(dir_path));
+    try std.testing.expectError(error.IsDir, cwd().readFileAlloc(allocator, dir_path, 1024));
+}
+
+test "paths holding a zero byte are refused" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "secret");
+    defer allocator.free(file_path);
+    const cut_path = try testPath(allocator, &tmp, "secret\x00.txt");
+    defer allocator.free(cut_path);
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "x" });
+
+    try std.testing.expectError(error.BadPathName, cwd().openFile(cut_path, .{}));
+    try std.testing.expectError(error.BadPathName, cwd().makePath(cut_path));
+    try std.testing.expectError(error.FileNotFound, cwd().access(cut_path, .{}));
+    try std.testing.expectError(error.FileNotFound, accessAbsolute("/\x00nothing", .{}));
+}
+
+test "readFileAlloc reads to the end whatever size the file reports" {
+    const allocator = std.testing.allocator;
+    // Seeking to the end of /dev/zero reports size 0, yet it never ends.
+    try std.testing.expectError(error.FileTooBig, cwd().readFileAlloc(allocator, "/dev/zero", 10));
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "five.txt");
+    defer allocator.free(file_path);
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "12345" });
+    const contents = try cwd().readFileAlloc(allocator, file_path, 5);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("12345", contents);
+    try std.testing.expectError(error.FileTooBig, cwd().readFileAlloc(allocator, file_path, 4));
+}
+
+test "iterating an unusable directory handle is an error, not an empty listing" {
+    var iter = (Dir{ .handle = -1 }).iterate();
+    defer iter.deinit();
+    try std.testing.expectError(error.Unexpected, iter.next());
+}
+
+fn testRun(argv: []const []const u8, max_output_bytes: usize) !Child.RunResult {
+    return Child.run(.{
+        .allocator = std.testing.allocator,
+        .argv = argv,
+        .max_output_bytes = max_output_bytes,
+    });
+}
+
+test "Child.run collects more stderr than a pipe holds" {
+    const allocator = std.testing.allocator;
+    const result = try testRun(&.{ "sh", "-c", "head -c 200000 /dev/zero >&2; echo done" }, 1024 * 1024);
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    try std.testing.expectEqualStrings("done\n", result.stdout);
+    try std.testing.expectEqual(@as(usize, 200000), result.stderr.len);
+    try std.testing.expectEqual(Child.Term{ .Exited = 0 }, result.term);
+}
+
+test "Child.run reports a missing program as an error" {
+    try std.testing.expectError(error.FileNotFound, testRun(&.{"kira-no-such-program"}, 1024));
+}
+
+test "Child.run gives the child an empty stdin" {
+    const allocator = std.testing.allocator;
+    const result = try testRun(&.{ "sh", "-c", "read line; echo $?" }, 1024);
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    try std.testing.expectEqualStrings("1\n", result.stdout);
+}
+
+test "Child.run fails when a stream passes the output limit" {
+    const print_stdout: []const []const u8 = &.{ "sh", "-c", "echo 0123456789abcdef" };
+    try std.testing.expectError(error.StdoutStreamTooLong, testRun(print_stdout, 10));
+    const print_stderr: []const []const u8 = &.{ "sh", "-c", "echo 0123456789abcdef >&2" };
+    try std.testing.expectError(error.StderrStreamTooLong, testRun(print_stderr, 10));
+}

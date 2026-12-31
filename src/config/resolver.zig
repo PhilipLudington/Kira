@@ -927,3 +927,31 @@ test "no source specified" {
 
     try std.testing.expectError(error.NoSourceSpecified, resolver.resolveAll(&config));
 }
+
+extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
+
+test "gitClone fails when git is killed by a signal" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
+    try tmp_cdir.writeFile(.{ .sub_path = "git", .data = "#!/bin/sh\nkill -KILL $$\n" });
+
+    const tmp_path = try tmp_cdir.realpathAlloc(allocator, ".");
+    defer allocator.free(tmp_path);
+    const tmp_path_z = try allocator.dupeZ(u8, tmp_path);
+    defer allocator.free(tmp_path_z);
+    const git_path = try std.fmt.allocPrintSentinel(allocator, "{s}/git", .{tmp_path}, 0);
+    defer allocator.free(git_path);
+    try std.testing.expectEqual(@as(c_int, 0), std.c.chmod(git_path, 0o755));
+
+    // Only the fake git is on the search path while it runs.
+    const old_path = try allocator.dupeZ(u8, std.mem.span(std.c.getenv("PATH") orelse ""));
+    defer allocator.free(old_path);
+    try std.testing.expectEqual(@as(c_int, 0), setenv("PATH", tmp_path_z, 1));
+    defer _ = setenv("PATH", old_path, 1);
+
+    var resolver = try DependencyResolver.init(allocator, tmp_path, tmp_path);
+    defer resolver.deinit();
+    try std.testing.expectError(error.GitCloneFailed, resolver.gitClone("unused", "clone"));
+}
