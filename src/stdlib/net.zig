@@ -747,74 +747,71 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
 
     var read_buf: [4096]u8 = undefined;
 
-    // Read until we have complete headers
-    var header_end: ?usize = null;
-    while (header_end == null) {
-        const n = io_reader.readSliceShort(&read_buf) catch {
-            if (resp_buf.items.len == 0) {
-                return makeHttpError(ctx.allocator, "ConnectionFailed", "read failed");
-            }
-            break;
-        };
-        if (n == 0) break;
-        resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
-
-        if (resp_buf.items.len >= 4) {
-            const search_start = if (resp_buf.items.len > n + 3) resp_buf.items.len - n - 3 else 0;
-            if (std.mem.indexOfPos(u8, resp_buf.items, search_start, "\r\n\r\n")) |pos| {
-                header_end = pos + 4;
-            }
+    // Read until we have complete headers. `head_start` moves past interim (1xx) replies.
+    var head_start: usize = 0;
+    var searched: usize = 0;
+    const hend = while (true) {
+        if (std.mem.indexOfPos(u8, resp_buf.items, searched, "\r\n\r\n")) |pos| {
+            const head_end = pos + 4;
+            const status_code = parseStatusCode(firstLine(resp_buf.items[head_start..head_end])) orelse {
+                return makeHttpError(ctx.allocator, "InvalidResponse", "Invalid status line");
+            };
+            // 101 is final: it answers a request to switch protocols.
+            if (status_code >= 200 or status_code < 100 or status_code == 101) break head_end;
+            head_start = head_end;
+            searched = head_end;
+            continue;
         }
-
+        searched = @max(head_start, resp_buf.items.len -| 3);
         if (resp_buf.items.len > 10 * 1024 * 1024) {
             return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
         }
-    }
 
-    const hend = header_end orelse {
-        return makeHttpError(ctx.allocator, "InvalidResponse", "No complete HTTP response received");
+        const n = readAvailable(io_reader, &read_buf) catch |err| {
+            if (err == error.ReadFailed and resp_buf.items.len == 0) {
+                return makeHttpError(ctx.allocator, "ConnectionFailed", "read failed");
+            }
+            return makeHttpError(ctx.allocator, "InvalidResponse", "No complete HTTP response received");
+        };
+        resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
     };
 
-    // Parse status line
-    const status_line_end = std.mem.indexOf(u8, resp_buf.items, "\r\n") orelse {
-        return makeHttpError(ctx.allocator, "InvalidResponse", "No status line");
-    };
-    const status_code = parseStatusCode(resp_buf.items[0..status_line_end]) orelse {
+    const headers_data = resp_buf.items[head_start..hend];
+    const status_line = firstLine(headers_data);
+    const status_code = parseStatusCode(status_line) orelse {
         return makeHttpError(ctx.allocator, "InvalidResponse", "Invalid status line");
     };
 
     // Read body based on Content-Length or until EOF
-    const headers_data = resp_buf.items[0..hend];
-    if (parseContentLength(headers_data)) |content_length| {
+    const has_no_body = std.mem.eql(u8, method_name, "HEAD") or status_code == 204 or status_code == 304;
+    if (has_no_body) {
+        // Any length these replies declare describes a body they do not carry.
+    } else if (parseContentLength(headers_data)) |content_length| {
         const total_needed = std.math.add(usize, hend, content_length) catch {
             return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
         };
         while (resp_buf.items.len < total_needed) {
-            const n = io_reader.readSliceShort(&read_buf) catch break;
-            if (n == 0) break;
+            const n = readAvailable(io_reader, &read_buf) catch {
+                return makeHttpError(ctx.allocator, "InvalidResponse", "Response ended early");
+            };
             resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
-        }
-        // These replies declare a length but never carry a body.
-        const has_no_body = std.mem.eql(u8, method_name, "HEAD") or status_code == 204 or status_code == 304;
-        if (resp_buf.items.len < total_needed and !has_no_body) {
-            return makeHttpError(ctx.allocator, "InvalidResponse", "Response ended early");
         }
     } else {
         // No Content-Length: read until EOF (Connection: close)
         while (true) {
             const n = io_reader.readSliceShort(&read_buf) catch break;
             if (n == 0) break;
-            // Checked only once more data arrives, so a body that ends here is complete.
-            if (resp_buf.items.len > 10 * 1024 * 1024) {
+            resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
+            // One buffer of slack: a body that ends just past the limit is complete.
+            if (resp_buf.items.len > 10 * 1024 * 1024 + read_buf.len) {
                 return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
             }
-            resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
         }
     }
 
     // Build response record
     const resp_body = ctx.allocator.dupe(u8, resp_buf.items[hend..]) catch return error.OutOfMemory;
-    const resp_headers = try buildResponseHeaders(ctx.allocator, resp_buf.items[status_line_end + 2 .. hend - 2]);
+    const resp_headers = try buildResponseHeaders(ctx.allocator, headers_data[status_line.len + 2 .. headers_data.len - 2]);
     const status_val = statusCodeToVariant(ctx.allocator, status_code) catch return error.OutOfMemory;
 
     var resp_fields = std.StringArrayHashMapUnmanaged(Value).empty;
@@ -825,6 +822,20 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
     const result = ctx.allocator.create(Value) catch return error.OutOfMemory;
     result.* = Value{ .record = .{ .type_name = "Response", .fields = resp_fields } };
     return Value{ .ok = result };
+}
+
+/// Copies what has already arrived, waiting only when nothing has. Never returns 0.
+fn readAvailable(reader: *std.Io.Reader, buf: []u8) std.Io.Reader.Error!usize {
+    const available = try reader.peekGreedy(1);
+    const n = @min(available.len, buf.len);
+    @memcpy(buf[0..n], available[0..n]);
+    reader.toss(n);
+    return n;
+}
+
+/// The text before the first CRLF, or all of it.
+fn firstLine(head: []const u8) []const u8 {
+    return head[0 .. std.mem.indexOf(u8, head, "\r\n") orelse head.len];
 }
 
 /// Create an HttpError variant wrapped in Err.
