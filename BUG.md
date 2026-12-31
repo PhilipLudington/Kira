@@ -206,3 +206,27 @@
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
+
+---
+
+## [ ] Bug KI-7AAG: A tab after "Content-Length:" makes the length go unread
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — Zig 0.15 builds did the same, and it matters only when the server also keeps the connection open.
+
+**System:** HTTP body reading — netRead, netHttpRequest, parseContentLength in `src/stdlib/net.zig`; kira_net_http_request, the C client `src/codegen.zig` emits for `kira build`
+
+**Description:** `parseContentLength` trims only spaces around the number. HTTP also allows a tab there, and a header with one is treated as if it declared no length.
+
+**Steps to reproduce:**
+1. Run a local server that answers with `Content-Length:\t5` and the body `hello`, then keeps the connection open.
+2. Call `std.net.http_request` on it.
+
+**Expected:** The call returns `Ok` with the body `hello`.
+
+**Actual:** The call waits for the timeout and returns `InvalidResponse("Response ended early")`. It works when the server closes the connection.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
