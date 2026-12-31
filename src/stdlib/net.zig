@@ -523,6 +523,11 @@ fn parseUrlParts(url: []const u8) ?UrlParts {
     }
 }
 
+/// A line break inside a request line or header would start a new header.
+fn hasLineBreak(text: []const u8) bool {
+    return std.mem.indexOfAny(u8, text, "\r\n") != null;
+}
+
 /// http_request(request_record) -> Result[Response, HttpError]
 /// Makes an outbound HTTP/1.1 request and returns the response.
 fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
@@ -562,6 +567,9 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
     const parsed = parseUrlParts(url) orelse {
         return makeHttpError(ctx.allocator, "InvalidUrl", "Could not parse URL");
     };
+    if (hasLineBreak(url)) {
+        return makeHttpError(ctx.allocator, "InvalidUrl", "URL contains a line break");
+    }
 
     // Extract timeout (Option[i32], in milliseconds)
     const timeout_ms: i64 = blk: {
@@ -629,6 +637,9 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
                         .string => |s| s,
                         else => break,
                     };
+                    if (hasLineBreak(hname) or hasLineBreak(hvalue)) {
+                        return makeHttpError(ctx.allocator, "ConnectionFailed", "header contains a line break");
+                    }
                     if (matchHeaderName(hname, "user-agent")) has_user_agent = true;
                     req_buf.appendSlice(ctx.allocator, hname) catch return error.OutOfMemory;
                     req_buf.appendSlice(ctx.allocator, ": ") catch return error.OutOfMemory;
