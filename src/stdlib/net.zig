@@ -783,7 +783,11 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
     };
 
     // Read body based on Content-Length or until EOF
-    const has_no_body = std.mem.eql(u8, method_name, "HEAD") or status_code == 204 or status_code == 304;
+    const has_no_body = std.mem.eql(u8, method_name, "HEAD") or switch (status_code) {
+        101, 204, 304 => true,
+        else => false,
+    };
+    var body_end = hend;
     if (has_no_body) {
         // Any length these replies declare describes a body they do not carry.
     } else if (parseContentLength(headers_data)) |content_length| {
@@ -796,21 +800,25 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
             };
             resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
         }
+        body_end = total_needed;
     } else {
-        // No Content-Length: read until EOF (Connection: close)
+        // No Content-Length: only the close ends the body, so a failed read leaves it incomplete.
         while (true) {
-            const n = io_reader.readSliceShort(&read_buf) catch break;
-            if (n == 0) break;
+            const n = readAvailable(io_reader, &read_buf) catch |err| switch (err) {
+                error.EndOfStream => break,
+                error.ReadFailed => return makeHttpError(ctx.allocator, "InvalidResponse", "Response ended early"),
+            };
             resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
             // One buffer of slack: a body that ends just past the limit is complete.
             if (resp_buf.items.len > 10 * 1024 * 1024 + read_buf.len) {
                 return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
             }
         }
+        body_end = resp_buf.items.len;
     }
 
     // Build response record
-    const resp_body = ctx.allocator.dupe(u8, resp_buf.items[hend..]) catch return error.OutOfMemory;
+    const resp_body = ctx.allocator.dupe(u8, resp_buf.items[hend..body_end]) catch return error.OutOfMemory;
     const resp_headers = try buildResponseHeaders(ctx.allocator, headers_data[status_line.len + 2 .. headers_data.len - 2]);
     const status_val = statusCodeToVariant(ctx.allocator, status_code) catch return error.OutOfMemory;
 
