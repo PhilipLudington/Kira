@@ -34,3 +34,29 @@
 **Fix:** Changed `allow_shadow` from `false` to `true` for match arm pattern resolution in all four call sites: match statements and match expressions in both the resolver (`resolvePattern`) and type checker (`addPatternBindings`). Match arm bindings now implicitly allow shadowing outer scope names without requiring the `shadow` keyword.
 
 **Affected files:** `src/symbols/resolver.zig`, `src/typechecker/checker.zig`
+
+---
+
+## [ ] Bug KI-SS65: An HTTP body with a declared length can use up all memory
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — Zig 0.15 builds did the same, and the fix needs a decision on the allowed body size.
+
+**System:** HTTP body reading — netRead, netHttpRequest, parseContentLength in `src/stdlib/net.zig`
+
+**Description:** `std.net.read` stops at 1 MB and `std.net.http_request` at 10 MB while they look for the end of the headers. Once a `Content-Length` header is found, neither limit applies: the body is read until the declared length arrives or the other side stops. The other side can declare any length and keep sending.
+
+**Steps to reproduce:**
+1. Run a local server that answers with `Content-Length: 9000000000000` and then streams zero bytes.
+2. Call `std.net.http_request` on it from a Kira program and watch the program's memory.
+
+**Expected:** The call returns an error once the body passes a fixed limit.
+
+**Actual:** Memory grows for as long as data arrives: 600 MB sent took the program to 2.3 GB. `std.net.read` has the same loop on the server side; that side was read, not run.
+
+**Open decision:** Which body sizes to allow. Honest bodies over 1 MB (requests) and 10 MB (responses) work today, so applying the header limits to bodies would refuse them.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker and code-reviewer-b; the client side reproduced by the main loop.
