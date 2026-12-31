@@ -1357,3 +1357,38 @@ test "http_request refuses a Content-Length that overflows" {
     const failure = (try response).err.variant;
     try std.testing.expectEqualStrings("InvalidResponse", failure.name);
 }
+
+test "http_request refuses a line break in the URL or a header" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const ctx = testCtx(allocator);
+    defer closeAllHandles();
+    const listener, const port = try testListen(ctx);
+
+    for ([_][]const u8{ "a HTTP/1.1\r\nX-Injected: yes", "a\nb", "a\rb" }) |path| {
+        const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/{s}", .{ port, path });
+        const refused = try netHttpRequest(ctx, &.{try testRequest(allocator, url, "", 50)});
+        try std.testing.expectEqualStrings("InvalidUrl", refused.err.variant.name);
+    }
+
+    const plain_url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/", .{port});
+    for ([_][2][]const u8{ .{ "X-Test", "a\r\nX-Injected: yes" }, .{ "X-Injected: yes\r\nX-Test", "a" } }) |header| {
+        var header_fields = std.StringArrayHashMapUnmanaged(Value).empty;
+        try header_fields.put(allocator, "name", .{ .string = header[0] });
+        try header_fields.put(allocator, "value", .{ .string = header[1] });
+        const head = try allocator.create(Value);
+        head.* = .{ .record = .{ .type_name = "Header", .fields = header_fields } };
+        const tail = try allocator.create(Value);
+        tail.* = .{ .nil = {} };
+        var request = try testRequest(allocator, plain_url, "", 50);
+        try request.record.fields.put(allocator, "headers", .{ .cons = .{ .head = head, .tail = tail } });
+
+        const refused = try netHttpRequest(ctx, &.{request});
+        try std.testing.expectEqualStrings("header contains a line break", refused.err.variant.fields.?.tuple[0].string);
+        // The request was dropped whole: the listener sees a connection with no data.
+        const accepted = try netAccept(ctx, &.{listener});
+        const received = try netRead(ctx, &.{accepted.ok.*});
+        try std.testing.expectEqualStrings("connection_closed", received.err.string);
+    }
+}
