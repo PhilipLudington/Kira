@@ -1403,3 +1403,40 @@ test "http_request refuses a line break in the URL or a header" {
         try std.testing.expectEqualStrings("connection_closed", received.err.string);
     }
 }
+
+test "http_request refuses a response that is cut short" {
+    const Case = struct { method: []const u8 = "GET", response: []const u8, body: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .response = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhello", .body = null },
+        .{ .response = "HTTP/1.1 200 OK\r\n\r\n" ++ "a" ** (10 * 1024 * 1024 + 8192), .body = null },
+        .{ .response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", .body = "hello" },
+        .{ .response = "HTTP/1.1 200 OK\r\n\r\nhello", .body = "hello" },
+        // These replies never carry a body, whatever length they declare (RFC 9110 § 6.4.1).
+        .{ .method = "HEAD", .response = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n", .body = "" },
+        .{ .response = "HTTP/1.1 304 Not Modified\r\nContent-Length: 100\r\n\r\n", .body = "" },
+    };
+    for (cases) |case| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const allocator = arena.allocator();
+        const ctx = testCtx(allocator);
+        defer closeAllHandles();
+        const listener, const port = try testListen(ctx);
+        var server = LoopbackServer{ .listener = listener, .response = case.response };
+        const thread = try std.Thread.spawn(.{}, LoopbackServer.run, .{&server});
+
+        const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/", .{port});
+        var request = try testRequest(allocator, url, "", 5000);
+        try request.record.fields.put(allocator, "method", .{ .variant = .{ .name = case.method, .fields = null } });
+        const outcome = netHttpRequest(ctx, &.{request});
+        thread.join();
+
+        const response = try outcome;
+        if (case.body) |body| {
+            try std.testing.expectEqualStrings(body, response.ok.record.fields.get("body").?.string);
+        } else {
+            try std.testing.expect(response == .err);
+            try std.testing.expectEqualStrings("InvalidResponse", response.err.variant.name);
+        }
+    }
+}
