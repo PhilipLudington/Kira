@@ -1,19 +1,3 @@
-# Kira Project Instructions
-
-CarbideZig is used in this project for Zig development standards. See `carbide/CARBIDE.md` and `carbide/STANDARDS.md`.
-
-## Running Tests
-
-Always use the AirTower wrapper script to run tests:
-```bash
-./run-tests.sh
-```
-Do NOT run `zig build test` directly - use the wrapper script to preserve AirTower integration and result tracking.
-
-## Building
-
-Always use the AirTower wrapper script to build:
-```bash
-./run-build.sh
-```
-Do NOT run `zig build` directly - use the wrapper script to preserve AirTower integration.
+- Build: `./run-build.sh`. Test: `./run-tests.sh`. Needs Zig 0.15.2.
+- The end-to-end codegen tests link generated C against Boehm GC. Without libgc (`brew install bdw-gc` or `apt install libgc-dev`) they fail with `CompileFailed`.
+- The binary is `zig-out/bin/Kira`; the sibling library repos expect it on PATH as `kira`.

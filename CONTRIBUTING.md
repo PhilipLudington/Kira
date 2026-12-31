@@ -71,16 +71,9 @@ Kira/
 ├── docs/                   # Documentation
 ├── examples/               # Example programs
 ├── editors/                # Editor syntax support
-├── carbide/                # Zig development standards
 ├── build.zig               # Build configuration
 └── DESIGN.md               # Language specification
 ```
-
-### Coding Standards
-
-This project uses CarbideZig for Zig development standards. See:
-- `carbide/CARBIDE.md` - Overview of standards
-- `carbide/STANDARDS.md` - Detailed coding guidelines
 
 ### Running Examples
 
@@ -102,9 +95,7 @@ This project uses CarbideZig for Zig development standards. See:
 
 ### Zig Code
 
-Follow the conventions in `carbide/STANDARDS.md`:
-
-- Use `snake_case` for functions and variables
+- Use `camelCase` for functions and `snake_case` for variables
 - Use `PascalCase` for types
 - Keep functions focused and single-purpose
 - Document public APIs with doc comments
