@@ -794,13 +794,20 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
             if (n == 0) break;
             resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
         }
+        // These replies declare a length but never carry a body.
+        const has_no_body = std.mem.eql(u8, method_name, "HEAD") or status_code == 204 or status_code == 304;
+        if (resp_buf.items.len < total_needed and !has_no_body) {
+            return makeHttpError(ctx.allocator, "InvalidResponse", "Response ended early");
+        }
     } else {
         // No Content-Length: read until EOF (Connection: close)
         while (true) {
             const n = io_reader.readSliceShort(&read_buf) catch break;
             if (n == 0) break;
             resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
-            if (resp_buf.items.len > 10 * 1024 * 1024) break;
+            if (resp_buf.items.len > 10 * 1024 * 1024) {
+                return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
+            }
         }
     }
 
