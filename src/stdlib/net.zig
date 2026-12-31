@@ -1228,6 +1228,8 @@ const LoopbackServer = struct {
     response: ?[]const u8,
     /// Leave the connection open after the response, until the client hangs up.
     stays_open: bool = false,
+    /// Sent on its own, a moment after the response.
+    late_part: ?[]const u8 = null,
     request_buf: [1024]u8 = undefined,
     request_len: usize = 0,
     is_ok: bool = false,
@@ -1253,6 +1255,12 @@ const LoopbackServer = struct {
 
         if (self.response) |response| {
             const written = try netWrite(ctx, &.{ conn, Value{ .string = response } });
+            if (written != .ok) return error.WriteFailed;
+        }
+        if (self.late_part) |late_part| {
+            const pause: std.c.timespec = .{ .sec = 0, .nsec = 50 * std.time.ns_per_ms };
+            _ = std.c.nanosleep(&pause, null);
+            const written = try netWrite(ctx, &.{ conn, Value{ .string = late_part } });
             if (written != .ok) return error.WriteFailed;
         }
         if (self.response == null or self.stays_open) {
@@ -1487,10 +1495,21 @@ test "http_request accepts a complete body that ends at the size limit" {
 
 /// Sends one request to a server that answers with `response`, and returns the result.
 fn testExchange(allocator: Allocator, method: []const u8, response: []const u8, stays_open: bool) !Value {
+    return testLateExchange(allocator, method, response, null, stays_open);
+}
+
+/// As `testExchange`, with `late_part` sent a moment after `response`.
+fn testLateExchange(
+    allocator: Allocator,
+    method: []const u8,
+    response: []const u8,
+    late_part: ?[]const u8,
+    stays_open: bool,
+) !Value {
     const ctx = testCtx(allocator);
     defer closeAllHandles();
     const listener, const port = try testListen(ctx);
-    var server = LoopbackServer{ .listener = listener, .response = response, .stays_open = stays_open };
+    var server = LoopbackServer{ .listener = listener, .response = response, .late_part = late_part, .stays_open = stays_open };
     const thread = try std.Thread.spawn(.{}, LoopbackServer.run, .{&server});
 
     const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/", .{port});
@@ -1526,4 +1545,33 @@ test "http_request skips interim replies" {
     const fields = response.ok.record.fields;
     try std.testing.expectEqualStrings("Created", fields.get("status").?.variant.name);
     try std.testing.expectEqualStrings("hello", fields.get("body").?.string);
+}
+
+test "http_request reads a body that arrives after its headers" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const head = "HTTP/1.1 200 OK\r\n\r\n";
+
+    const complete = try testLateExchange(arena.allocator(), "GET", head, "hello", false);
+    try std.testing.expectEqualStrings("hello", complete.ok.record.fields.get("body").?.string);
+
+    // Only the close ends this body, so without one it is not known to be complete.
+    const unfinished = try testLateExchange(arena.allocator(), "GET", head, "hello", true);
+    try std.testing.expect(unfinished == .err);
+    try std.testing.expectEqualStrings("InvalidResponse", unfinished.err.variant.name);
+}
+
+test "http_request leaves out bytes past the end of the response" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const cases = [_]struct { method: []const u8, response: []const u8, body: []const u8 }{
+        .{ .method = "GET", .response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello, extra", .body = "hello" },
+        .{ .method = "HEAD", .response = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nextra", .body = "" },
+        .{ .method = "GET", .response = "HTTP/1.1 101 Switching Protocols\r\n\r\nextra", .body = "" },
+    };
+    for (cases) |case| {
+        const response = try testExchange(arena.allocator(), case.method, case.response, true);
+        try std.testing.expect(response == .ok);
+        try std.testing.expectEqualStrings(case.body, response.ok.record.fields.get("body").?.string);
+    }
 }
