@@ -804,10 +804,11 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
         while (true) {
             const n = io_reader.readSliceShort(&read_buf) catch break;
             if (n == 0) break;
-            resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
+            // Checked only once more data arrives, so a body that ends here is complete.
             if (resp_buf.items.len > 10 * 1024 * 1024) {
                 return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
             }
+            resp_buf.appendSlice(ctx.allocator, read_buf[0..n]) catch return error.OutOfMemory;
         }
     }
 
