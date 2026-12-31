@@ -1215,6 +1215,8 @@ test "closeAllHandles is safe when empty" {
 const LoopbackServer = struct {
     listener: Value,
     response: ?[]const u8,
+    /// Leave the connection open after the response, until the client hangs up.
+    stays_open: bool = false,
     request_buf: [1024]u8 = undefined,
     request_len: usize = 0,
     is_ok: bool = false,
@@ -1241,7 +1243,8 @@ const LoopbackServer = struct {
         if (self.response) |response| {
             const written = try netWrite(ctx, &.{ conn, Value{ .string = response } });
             if (written != .ok) return error.WriteFailed;
-        } else {
+        }
+        if (self.response == null or self.stays_open) {
             // Returns once the client hangs up.
             _ = try netRead(ctx, &.{conn});
         }
@@ -1469,4 +1472,47 @@ test "http_request accepts a complete body that ends at the size limit" {
         try std.testing.expect(response == .ok);
         try std.testing.expectEqual(body_len, response.ok.record.fields.get("body").?.string.len);
     }
+}
+
+/// Sends one request to a server that answers with `response`, and returns the result.
+fn testExchange(allocator: Allocator, method: []const u8, response: []const u8, stays_open: bool) !Value {
+    const ctx = testCtx(allocator);
+    defer closeAllHandles();
+    const listener, const port = try testListen(ctx);
+    var server = LoopbackServer{ .listener = listener, .response = response, .stays_open = stays_open };
+    const thread = try std.Thread.spawn(.{}, LoopbackServer.run, .{&server});
+
+    const url = try std.fmt.allocPrint(allocator, "http://127.0.0.1:{d}/", .{port});
+    var request = try testRequest(allocator, url, "", 500);
+    try request.record.fields.put(allocator, "method", .{ .variant = .{ .name = method, .fields = null } });
+    const outcome = netHttpRequest(ctx, &.{request});
+    thread.join();
+    return outcome;
+}
+
+test "http_request returns a complete response from a server that stays connected" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const head = "HTTP/1.1 200 OK\r\nContent-Length: ";
+    const cases = [_]struct { method: []const u8, response: []const u8, body_len: usize }{
+        .{ .method = "GET", .response = head ++ "5\r\n\r\nhello", .body_len = 5 },
+        .{ .method = "GET", .response = head ++ "6000\r\n\r\n" ++ "a" ** 6000, .body_len = 6000 },
+        .{ .method = "HEAD", .response = head ++ "100\r\n\r\n", .body_len = 0 },
+    };
+    for (cases) |case| {
+        const response = try testExchange(arena.allocator(), case.method, case.response, true);
+        try std.testing.expect(response == .ok);
+        try std.testing.expectEqual(case.body_len, response.ok.record.fields.get("body").?.string.len);
+    }
+}
+
+test "http_request skips interim replies" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const interim = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n";
+    const final = "HTTP/1.1 201 Created\r\nContent-Length: 5\r\n\r\nhello";
+    const response = try testExchange(arena.allocator(), "GET", interim ++ final, false);
+    const fields = response.ok.record.fields;
+    try std.testing.expectEqualStrings("Created", fields.get("status").?.variant.name);
+    try std.testing.expectEqualStrings("hello", fields.get("body").?.string);
 }
