@@ -180,3 +180,29 @@
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
+
+---
+
+## [ ] Bug KI-TXG3: An HTTP request that times out never reports a timeout
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — Zig 0.15 builds did the same, and the fix needs a decision on the error's name.
+
+**System:** HTTP client errors — netHttpRequest, makeHttpError in `src/stdlib/net.zig`
+
+**Description:** When the server sends nothing before the `timeout`, `std.net.http_request` returns `ConnectionFailed("read failed")`. A program cannot tell a slow server from a broken connection. `makeHttpError` has a case for a variant named `Timeout`, but nothing calls it with that name.
+
+**Steps to reproduce:**
+1. Run a local server that accepts a connection and never answers.
+2. Call `std.net.http_request` on it with a timeout of 50 ms.
+
+**Expected:** The call returns the timeout variant of `HttpError`.
+
+**Actual:** The call returns `ConnectionFailed("read failed")`. The test "http_request returns an error when the read times out" pins this today.
+
+**Open decision:** The variant's name. `makeHttpError` says `Timeout`; `examples/kira_dash.ki` declares and matches `HttpTimeout`.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
