@@ -363,10 +363,7 @@ pub const File = struct {
     }
 
     pub fn stat(self: File) !Stat {
-        var st: std.c.Stat = undefined;
-        const rc = std.c.fstat(self.handle, &st);
-        if (rc != 0) return error.Unexpected;
-        return statFromCStat(st);
+        return statAt(self.handle, null) orelse error.Unexpected;
     }
 
     pub fn readToEndAlloc(self: File, allocator: std.mem.Allocator, max_bytes: usize) ![]u8 {
@@ -500,34 +497,44 @@ fn readAllAllocGrow(file: File, allocator: std.mem.Allocator, max_bytes: usize) 
     return allocator.realloc(buf, len) catch buf[0..len];
 }
 
-fn statFromCStat(st: std.c.Stat) Stat {
-    const S = std.c.S;
-    const kind: Stat.Kind = blk: {
-        const mode = st.mode;
-        if (S.ISDIR(mode)) break :blk .directory;
-        if (S.ISREG(mode)) break :blk .file;
-        if (S.ISLNK(mode)) break :blk .sym_link;
-        if (S.ISFIFO(mode)) break :blk .named_pipe;
-        if (S.ISCHR(mode)) break :blk .character_device;
-        if (S.ISBLK(mode)) break :blk .block_device;
-        if (S.ISSOCK(mode)) break :blk .unix_domain_socket;
-        break :blk .unknown;
-    };
-    // On macOS, stat has st_mtimespec; on Linux it's st_mtim.
-    const mtime_ns: i128 = blk: {
-        if (@hasField(std.c.Stat, "mtimespec")) {
-            break :blk @as(i128, st.mtimespec.sec) * std.time.ns_per_s + st.mtimespec.nsec;
-        } else if (@hasField(std.c.Stat, "mtim")) {
-            break :blk @as(i128, st.mtim.sec) * std.time.ns_per_s + st.mtim.nsec;
-        } else {
-            break :blk 0;
-        }
-    };
+/// Stat `sub_path` relative to `fd`, or `fd` itself when it is null.
+/// Returns null when the call fails.
+fn statAt(fd: posix.fd_t, sub_path: ?[*:0]const u8) ?Stat {
+    if (builtin.os.tag == .linux) {
+        // Zig 0.16 declares no `struct stat` for Linux, only statx.
+        const linux = std.os.linux;
+        var stx: linux.Statx = undefined;
+        const flags: u32 = if (sub_path == null) linux.AT.EMPTY_PATH else 0;
+        const mask: linux.STATX = .{ .TYPE = true, .MTIME = true, .SIZE = true };
+        if (std.c.statx(fd, sub_path orelse "", flags, mask, &stx) != 0) return null;
+        return .{
+            .size = stx.size,
+            .mtime = @as(i128, stx.mtime.sec) * std.time.ns_per_s + stx.mtime.nsec,
+            .kind = kindFromMode(stx.mode),
+        };
+    }
+
+    var st: std.c.Stat = undefined;
+    const rc = if (sub_path) |p| std.c.fstatat(fd, p, &st, 0) else std.c.fstat(fd, &st);
+    if (rc != 0) return null;
+    const mtime = st.mtime();
     return .{
         .size = @intCast(st.size),
-        .mtime = mtime_ns,
-        .kind = kind,
+        .mtime = @as(i128, mtime.sec) * std.time.ns_per_s + mtime.nsec,
+        .kind = kindFromMode(st.mode),
     };
+}
+
+fn kindFromMode(mode: std.c.mode_t) Stat.Kind {
+    const S = std.c.S;
+    if (S.ISDIR(mode)) return .directory;
+    if (S.ISREG(mode)) return .file;
+    if (S.ISLNK(mode)) return .sym_link;
+    if (S.ISFIFO(mode)) return .named_pipe;
+    if (S.ISCHR(mode)) return .character_device;
+    if (S.ISBLK(mode)) return .block_device;
+    if (S.ISSOCK(mode)) return .unix_domain_socket;
+    return .unknown;
 }
 
 // -----------------------------------------------------------------------------
@@ -546,12 +553,15 @@ pub const Dir = struct {
     pub fn openFile(self: Dir, sub_path: []const u8, flags: OpenFlags) !File {
         var buf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&buf, sub_path);
-        const o_flag: c_int = switch (flags.mode) {
-            .read_only => @as(c_int, 0),
-            .write_only => @as(c_int, 1),
-            .read_write => @as(c_int, 2),
+        const o_flags: std.c.O = .{
+            .ACCMODE = switch (flags.mode) {
+                .read_only => .RDONLY,
+                .write_only => .WRONLY,
+                .read_write => .RDWR,
+            },
+            .CLOEXEC = true,
         };
-        const fd = std.c.openat(self.handle, zpath.ptr, @bitCast(o_flag), @as(std.c.mode_t, 0));
+        const fd = std.c.openat(self.handle, zpath.ptr, o_flags, @as(std.c.mode_t, 0));
         if (fd < 0) {
             return mapOpenErrno();
         }
@@ -561,12 +571,16 @@ pub const Dir = struct {
     pub fn createFile(self: Dir, sub_path: []const u8, flags: CreateFlags) !File {
         var buf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&buf, sub_path);
-        var o_flag: c_int = if (flags.read) 2 else 1; // O_RDWR or O_WRONLY
-        o_flag |= 0o100; // O_CREAT
-        if (flags.truncate) o_flag |= 0o1000; // O_TRUNC
-        if (flags.exclusive) o_flag |= 0o200; // O_EXCL
+        // Flag values differ between macOS and Linux, so name them, never number them.
+        const o_flags: std.c.O = .{
+            .ACCMODE = if (flags.read) .RDWR else .WRONLY,
+            .CREAT = true,
+            .TRUNC = flags.truncate,
+            .EXCL = flags.exclusive,
+            .CLOEXEC = true,
+        };
         const mode: std.c.mode_t = @as(std.c.mode_t, 0o644);
-        const fd = std.c.openat(self.handle, zpath.ptr, @bitCast(o_flag), mode);
+        const fd = std.c.openat(self.handle, zpath.ptr, o_flags, mode);
         if (fd < 0) {
             return mapOpenErrno();
         }
@@ -577,8 +591,8 @@ pub const Dir = struct {
         _ = options;
         var buf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&buf, sub_path);
-        const O_DIRECTORY: c_int = if (builtin.os.tag == .macos) 0x100000 else 0o200000;
-        const fd = std.c.openat(self.handle, zpath.ptr, @bitCast(O_DIRECTORY), @as(std.c.mode_t, 0));
+        const o_flags: std.c.O = .{ .DIRECTORY = true, .CLOEXEC = true };
+        const fd = std.c.openat(self.handle, zpath.ptr, o_flags, @as(std.c.mode_t, 0));
         if (fd < 0) {
             return mapOpenErrno();
         }
@@ -598,10 +612,7 @@ pub const Dir = struct {
     pub fn statFile(self: Dir, sub_path: []const u8) !Stat {
         var buf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&buf, sub_path);
-        var st: std.c.Stat = undefined;
-        const rc = fstatat(self.handle, zpath.ptr, &st, 0);
-        if (rc != 0) return error.FileNotFound;
-        return statFromCStat(st);
+        return statAt(self.handle, zpath.ptr) orelse error.FileNotFound;
     }
 
     pub fn makePath(self: Dir, sub_path: []const u8) !void {
@@ -678,6 +689,7 @@ pub const Dir = struct {
         defer _ = std.c.close(dir.handle);
 
         var it = dir.iterate();
+        defer it.deinit();
         while (try it.next()) |entry| {
             switch (entry.kind) {
                 .directory => try dir.deleteTree(entry.name),
@@ -686,9 +698,7 @@ pub const Dir = struct {
         }
         var parent_buf: [4096]u8 = undefined;
         const zpath = tmpZPath(&parent_buf, sub_path) catch return;
-        // Use unlinkat with AT_REMOVEDIR flag (0x200 on Linux/macOS common).
-        const AT_REMOVEDIR: c_int = 0x200;
-        _ = std.c.unlinkat(self.handle, zpath.ptr, AT_REMOVEDIR);
+        _ = std.c.unlinkat(self.handle, zpath.ptr, std.c.AT.REMOVEDIR);
     }
 
     pub fn copyFile(src_dir: Dir, src_sub_path: []const u8, dest_dir: Dir, dest_sub_path: []const u8, options: CopyFileOptions) !void {
@@ -720,14 +730,8 @@ pub const Dir = struct {
     }
 
     pub fn realpathAlloc(self: Dir, allocator: std.mem.Allocator, sub_path: []const u8) ![]u8 {
-        const AT_FDCWD: posix.fd_t = if (builtin.os.tag == .macos or
-            builtin.os.tag == .freebsd or
-            builtin.os.tag == .netbsd or
-            builtin.os.tag == .openbsd or
-            builtin.os.tag == .dragonfly) -2 else -100;
-
         // For AT_FDCWD or absolute paths, just use libc realpath directly.
-        if (self.handle == AT_FDCWD or (sub_path.len > 0 and sub_path[0] == '/')) {
+        if (self.handle == std.c.AT.FDCWD or (sub_path.len > 0 and sub_path[0] == '/')) {
             var zbuf: [4096]u8 = undefined;
             const zpath = try tmpZPath(&zbuf, sub_path);
             var resolved: [4096]u8 = undefined;
@@ -743,7 +747,7 @@ pub const Dir = struct {
         // query the kernel for its absolute path.
         var zbuf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&zbuf, sub_path);
-        const fd = std.c.openat(self.handle, zpath.ptr, @bitCast(@as(c_int, 0)), @as(std.c.mode_t, 0));
+        const fd = std.c.openat(self.handle, zpath.ptr, std.c.O{ .CLOEXEC = true }, @as(std.c.mode_t, 0));
         if (fd < 0) return error.FileNotFound;
         defer _ = std.c.close(fd);
 
@@ -934,6 +938,7 @@ pub const Dir = struct {
 fn mapOpenErrno() anyerror {
     return switch (posix.errno(-1)) {
         .NOENT => error.FileNotFound,
+        .EXIST => error.PathAlreadyExists,
         .ACCES, .PERM => error.AccessDenied,
         .ISDIR => error.IsDir,
         .NOTDIR => error.NotDir,
@@ -944,7 +949,6 @@ fn mapOpenErrno() anyerror {
 }
 
 extern "c" fn faccessat(dirfd: c_int, path: [*:0]const u8, mode: c_int, flags: c_int) c_int;
-extern "c" fn fstatat(dirfd: c_int, path: [*:0]const u8, buf: *std.c.Stat, flags: c_int) c_int;
 const realpath_libc = @extern(*const fn ([*:0]const u8, [*]u8) callconv(.c) ?[*:0]u8, .{ .name = "realpath" });
 
 fn mkdirat_wrap(dirfd: posix.fd_t, p: [*:0]const u8, mode: std.c.mode_t) c_int {
@@ -956,13 +960,7 @@ fn mkdirat_wrap(dirfd: posix.fd_t, p: [*:0]const u8, mode: std.c.mode_t) c_int {
 // -----------------------------------------------------------------------------
 
 pub fn cwd() Dir {
-    // AT_FDCWD is -2 on macOS/BSD, -100 on Linux.
-    const AT_FDCWD: posix.fd_t = if (builtin.os.tag == .macos or
-        builtin.os.tag == .freebsd or
-        builtin.os.tag == .netbsd or
-        builtin.os.tag == .openbsd or
-        builtin.os.tag == .dragonfly) -2 else -100;
-    return Dir{ .handle = AT_FDCWD };
+    return Dir{ .handle = std.c.AT.FDCWD };
 }
 
 pub fn accessAbsolute(absolute_path: []const u8, options: AccessOptions) AccessError!void {
@@ -1321,3 +1319,90 @@ pub const Child = struct {
         };
     }
 };
+
+// -----------------------------------------------------------------------------
+// Tests
+// -----------------------------------------------------------------------------
+
+/// Path, from the project root, of `name` inside `tmp`. Caller owns it.
+fn testPath(allocator: std.mem.Allocator, tmp: *const std.testing.TmpDir, name: []const u8) ![]u8 {
+    return std.fmt.allocPrint(allocator, ".zig-cache/tmp/{s}/{s}", .{ &tmp.sub_path, name });
+}
+
+test "createFile truncates an existing longer file" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "out.txt");
+    defer allocator.free(file_path);
+
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "a much longer first version" });
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "short" });
+
+    const contents = try cwd().readFileAlloc(allocator, file_path, 1024);
+    defer allocator.free(contents);
+    try std.testing.expectEqualStrings("short", contents);
+}
+
+test "createFile without truncate creates and keeps contents" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "keep.txt");
+    defer allocator.free(file_path);
+
+    (try cwd().createFile(file_path, .{ .truncate = false })).close();
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "kept" });
+    const file = try cwd().createFile(file_path, .{ .truncate = false });
+    defer file.close();
+    try std.testing.expectEqual(@as(u64, 4), try file.getEndPos());
+}
+
+test "createFile exclusive refuses an existing file" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "once.txt");
+    defer allocator.free(file_path);
+
+    (try cwd().createFile(file_path, .{ .exclusive = true })).close();
+    try std.testing.expectError(error.PathAlreadyExists, cwd().createFile(file_path, .{ .exclusive = true }));
+}
+
+test "stat reports size, kind and modification time" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file_path = try testPath(allocator, &tmp, "stat.txt");
+    defer allocator.free(file_path);
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "12345" });
+
+    const by_path = try cwd().statFile(file_path);
+    try std.testing.expectEqual(@as(u64, 5), by_path.size);
+    try std.testing.expectEqual(Stat.Kind.file, by_path.kind);
+    try std.testing.expect(@abs(nanoTimestamp() - by_path.mtime) < 60 * std.time.ns_per_s);
+
+    const file = try cwd().openFile(file_path, .{});
+    defer file.close();
+    try std.testing.expectEqual(by_path, try file.stat());
+
+    const dir_path = std.fs.path.dirname(file_path).?;
+    try std.testing.expectEqual(Stat.Kind.directory, (try cwd().statFile(dir_path)).kind);
+}
+
+test "deleteTree removes nested directories" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const tree_path = try testPath(allocator, &tmp, "tree");
+    defer allocator.free(tree_path);
+    const nested_path = try testPath(allocator, &tmp, "tree/a/b");
+    defer allocator.free(nested_path);
+    const file_path = try testPath(allocator, &tmp, "tree/a/b/file.txt");
+    defer allocator.free(file_path);
+
+    try cwd().makePath(nested_path);
+    try cwd().writeFile(.{ .sub_path = file_path, .data = "x" });
+    try cwd().deleteTree(tree_path);
+    try std.testing.expectError(error.FileNotFound, cwd().access(tree_path, .{}));
+}

@@ -32,6 +32,8 @@ pub fn build(b: *std.Build) void {
     const compat_mod = b.addModule("compat", .{
         .root_source_file = b.path("src/compat.zig"),
         .target = target,
+        // The shim calls libc directly. macOS always links it; Linux must be told.
+        .link_libc = true,
     });
 
     const mod = b.addModule("Kira", .{
@@ -142,6 +144,12 @@ pub fn build(b: *std.Build) void {
         .root_module = exe.root_module,
     });
 
+    // The compat shim is its own module, so it needs its own test executable.
+    const compat_tests = b.addTest(.{
+        .root_module = compat_mod,
+    });
+    const run_compat_tests = b.addRunArtifact(compat_tests);
+
     // A run step that will run the second test executable.
     const run_exe_tests = b.addRunArtifact(exe_tests);
 
@@ -165,6 +173,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
+    test_step.dependOn(&run_compat_tests.step);
     test_step.dependOn(&run_e2e_tests.step);
 
     // Just like flags, top level steps are also listed in the `--help` menu.
