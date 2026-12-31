@@ -50,7 +50,22 @@ const Args = struct {
     emit_manifest: bool,
 };
 
+fn doNothingOnSignal(_: std.posix.SIG) callconv(.c) void {}
+
+/// Makes a write to a closed pipe return an error instead of killing the
+/// process. A handler, not `SIG.IGN`: child processes would inherit that.
+fn ignoreSigpipe() void {
+    const action: std.posix.Sigaction = .{
+        .handler = .{ .handler = doNothingOnSignal },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    std.posix.sigaction(.PIPE, &action, null);
+}
+
 pub fn main(minimal: std.process.Init.Minimal) !void {
+    ignoreSigpipe();
+
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
@@ -1777,6 +1792,7 @@ fn benchPath(allocator: Allocator, path: []const u8, json_output: bool, requeste
 
     var file_count: u32 = 0;
     var iter = dir.iterate();
+    defer iter.deinit();
     while (iter.next() catch |err| {
         var err_buf2: [256]u8 = undefined;
         const err_msg = std.fmt.bufPrint(&err_buf2, "Error reading bench/ directory: {}\n", .{err}) catch "Error reading bench/ directory\n";

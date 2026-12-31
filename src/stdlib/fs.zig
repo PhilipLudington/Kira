@@ -192,6 +192,7 @@ fn fsReadDir(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     defer entries.deinit(ctx.allocator);
 
     var iter = dir.iterate();
+    defer iter.deinit();
     while (iter.next() catch |err| {
         return makeError(ctx.allocator, @errorName(err));
     }) |entry| {

@@ -27,6 +27,9 @@ var next_handle: i128 = 1;
 var listeners: std.AutoHashMapUnmanaged(i128, net.Server) = .empty;
 var connections: std.AutoHashMapUnmanaged(i128, net.Stream) = .empty;
 
+/// Longest host name passed to the resolver (getnameinfo's NI_MAXHOST, less the terminator).
+const max_host_len = 1024;
+
 /// The interpreter makes blocking calls one at a time, so it needs neither
 /// concurrency nor cancelation from `Io`.
 fn blockingIo() std.Io {
@@ -80,26 +83,50 @@ const SocketReader = struct {
 };
 
 /// Resolve `host` and connect to the first address that accepts, in order.
+/// Calls getaddrinfo directly: `net.HostName` refuses names the system can
+/// resolve, and its `lookup` blocks forever past 32 addresses without a reader.
 fn connectToHost(host: []const u8, port: u16) !net.Stream {
-    const io = blockingIo();
-    const host_name = try net.HostName.init(host);
+    if (std.mem.indexOfScalar(u8, host, 0) != null) return error.UnknownHostName;
+    var host_buf: [max_host_len + 1]u8 = undefined;
+    const host_z = std.fmt.bufPrintZ(&host_buf, "{s}", .{host}) catch return error.NameTooLong;
+    var port_buf: [8]u8 = undefined;
+    const port_z = std.fmt.bufPrintZ(&port_buf, "{d}", .{port}) catch unreachable;
 
-    // `lookup` never blocks on a queue with room for 16 results.
-    var lookup_buffer: [32]net.HostName.LookupResult = undefined;
-    var lookup_queue: std.Io.Queue(net.HostName.LookupResult) = .init(&lookup_buffer);
-    try host_name.lookup(io, &lookup_queue, .{ .port = port });
+    const hints: std.c.addrinfo = .{
+        .flags = .{ .NUMERICSERV = true },
+        .family = std.c.AF.UNSPEC,
+        .socktype = std.c.SOCK.STREAM,
+        .protocol = std.c.IPPROTO.TCP,
+        .addrlen = 0,
+        .canonname = null,
+        .addr = null,
+        .next = null,
+    };
+    var addresses: ?*std.c.addrinfo = null;
+    switch (std.c.getaddrinfo(host_z, port_z, &hints, &addresses)) {
+        @as(std.c.EAI, @enumFromInt(0)) => {},
+        .AGAIN => return error.TemporaryNameServerFailure,
+        .FAIL => return error.NameServerFailure,
+        .MEMORY => return error.OutOfMemory,
+        .NONAME => return error.UnknownHostName,
+        .ADDRFAMILY, .NODATA => return error.HostLacksNetworkAddresses,
+        .FAMILY => return error.AddressFamilyNotSupported,
+        .SERVICE => return error.ServiceUnavailable,
+        else => return error.Unexpected,
+    }
+    defer if (addresses) |list| std.c.freeaddrinfo(list);
 
     var last_error: ?net.IpAddress.ConnectError = null;
-    while (lookup_queue.getOne(io)) |lookup_result| switch (lookup_result) {
-        .address => |address| return address.connect(io, .{ .mode = .stream }) catch |err| {
+    var next_info = addresses;
+    while (next_info) |info| : (next_info = info.next) {
+        const posix_address: *const std.Io.Threaded.PosixAddress = @ptrCast(@alignCast(info.addr orelse continue));
+        const address = std.Io.Threaded.addressFromPosix(posix_address);
+        return address.connect(blockingIo(), .{ .mode = .stream }) catch |err| {
             last_error = err;
             continue;
-        },
-        .canonical_name => continue,
-    } else |err| switch (err) {
-        error.Closed => return last_error orelse error.UnknownHostName,
-        error.Canceled => return error.Canceled,
+        };
     }
+    return last_error orelse error.UnknownHostName;
 }
 
 /// Create the std.net module as a record value
@@ -276,7 +303,9 @@ fn netRead(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (header_end) |hend| {
         const headers = accum.items[0..hend];
         if (parseContentLength(headers)) |content_length| {
-            const total_needed = hend + content_length;
+            const total_needed = std.math.add(usize, hend, content_length) catch {
+                return makeError(ctx.allocator, "request_too_large");
+            };
             while (accum.items.len < total_needed) {
                 const n = std.posix.read(stream.socket.handle, &buf) catch break;
                 if (n == 0) break;
@@ -746,7 +775,9 @@ fn netHttpRequest(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
     // Read body based on Content-Length or until EOF
     const headers_data = resp_buf.items[0..hend];
     if (parseContentLength(headers_data)) |content_length| {
-        const total_needed = hend + content_length;
+        const total_needed = std.math.add(usize, hend, content_length) catch {
+            return makeHttpError(ctx.allocator, "InvalidResponse", "Response too large");
+        };
         while (resp_buf.items.len < total_needed) {
             const n = io_reader.readSliceShort(&read_buf) catch break;
             if (n == 0) break;

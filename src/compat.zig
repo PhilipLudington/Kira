@@ -122,6 +122,7 @@ pub const OpenError = error{
 };
 
 pub const ReadError = error{
+    IsDir,
     InputOutput,
     SystemResources,
     BrokenPipe,
@@ -141,6 +142,12 @@ pub const WriteError = error{
 pub const AccessError = error{
     FileNotFound,
     AccessDenied,
+    PermissionDenied,
+    ReadOnlyFileSystem,
+    SymLinkLoop,
+    NameTooLong,
+    InputOutput,
+    SystemResources,
     Unexpected,
 };
 
@@ -154,6 +161,12 @@ pub const StatError = error{
 pub const MakeDirError = error{
     PathAlreadyExists,
     AccessDenied,
+    PermissionDenied,
+    DiskQuota,
+    SymLinkLoop,
+    LinkQuotaExceeded,
+    SystemResources,
+    ReadOnlyFileSystem,
     FileNotFound,
     NameTooLong,
     NoSpaceLeft,
@@ -164,6 +177,14 @@ pub const MakeDirError = error{
 pub const DeleteError = error{
     FileNotFound,
     AccessDenied,
+    PermissionDenied,
+    BadPathName,
+    FileSystem,
+    SymLinkLoop,
+    NameTooLong,
+    NotDir,
+    SystemResources,
+    ReadOnlyFileSystem,
     IsDir,
     FileBusy,
     Unexpected,
@@ -260,8 +281,10 @@ fn dupeZPath(allocator: std.mem.Allocator, p: []const u8) ![:0]u8 {
 }
 
 // Tiny allocator-less dupeZ into a fixed buffer. Returns a sentinel slice.
-fn tmpZPath(buf: *[4096]u8, p: []const u8) ![:0]u8 {
+// Refuses a zero byte: libc would silently use only the path before it.
+fn tmpZPath(buf: *[4096]u8, p: []const u8) error{ NameTooLong, BadPathName }![:0]u8 {
     if (p.len >= buf.len) return error.NameTooLong;
+    if (std.mem.indexOfScalar(u8, p, 0) != null) return error.BadPathName;
     @memcpy(buf[0..p.len], p);
     buf[p.len] = 0;
     return buf[0..p.len :0];
@@ -326,6 +349,7 @@ pub const File = struct {
                     .INTR => continue,
                     .AGAIN => continue,
                     .IO => return ReadError.InputOutput,
+                    .ISDIR => return ReadError.IsDir,
                     else => return ReadError.Unexpected,
                 }
             }
@@ -343,6 +367,7 @@ pub const File = struct {
                     .INTR => continue,
                     .AGAIN => continue,
                     .IO => return ReadError.InputOutput,
+                    .ISDIR => return ReadError.IsDir,
                     else => return ReadError.Unexpected,
                 }
             }
@@ -367,15 +392,9 @@ pub const File = struct {
     }
 
     pub fn readToEndAlloc(self: File, allocator: std.mem.Allocator, max_bytes: usize) ![]u8 {
-        const size = self.getEndPos() catch {
-            // Fallback: grow-on-read.
-            return readAllAllocGrow(self, allocator, max_bytes);
-        };
-        if (size > max_bytes) return error.FileTooBig;
-        const buf = try allocator.alloc(u8, @intCast(size));
-        errdefer allocator.free(buf);
-        const n = try self.readAll(buf);
-        return buf[0..n];
+        // Only a hint: devices and /proc files report sizes unrelated to their contents.
+        const size_hint = self.getEndPos() catch 0;
+        return readAllAllocGrow(self, allocator, size_hint, max_bytes);
     }
 
     pub fn readToEndAllocOptions(
@@ -480,21 +499,21 @@ pub const File = struct {
     }
 };
 
-fn readAllAllocGrow(file: File, allocator: std.mem.Allocator, max_bytes: usize) ![]u8 {
-    var buf = try allocator.alloc(u8, 4096);
-    errdefer allocator.free(buf);
-    var len: usize = 0;
+fn readAllAllocGrow(file: File, allocator: std.mem.Allocator, size_hint: u64, max_bytes: usize) ![]u8 {
+    const min_capacity = 1024;
+    var contents: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer contents.deinit(allocator);
+    // One spare byte lets a correct hint reach end of file without growing.
+    const expected_len: usize = @intCast(@min(size_hint, max_bytes));
+    try contents.ensureTotalCapacity(allocator, @max(expected_len, min_capacity) +| 1);
     while (true) {
-        if (len == buf.len) {
-            if (buf.len >= max_bytes) return error.FileTooBig;
-            const new_len = @min(buf.len * 2, max_bytes);
-            buf = try allocator.realloc(buf, new_len);
-        }
-        const n = try file.read(buf[len..]);
+        try contents.ensureUnusedCapacity(allocator, 1);
+        const n = try file.read(contents.unusedCapacitySlice());
         if (n == 0) break;
-        len += n;
+        contents.items.len += n;
+        if (contents.items.len > max_bytes) return error.FileTooBig;
     }
-    return allocator.realloc(buf, len) catch buf[0..len];
+    return contents.toOwnedSlice(allocator);
 }
 
 /// Stat `sub_path` relative to `fd`, or `fd` itself when it is null.
@@ -545,9 +564,8 @@ pub const Dir = struct {
     handle: posix.fd_t,
 
     pub fn close(self: *Dir) void {
-        _ = self;
-        // We don't keep track of which handles are AT_FDCWD; callers should
-        // pass their own opened dirs. Most call sites don't close `cwd()`.
+        // `cwd()` holds a constant, not an open descriptor.
+        if (self.handle != std.c.AT.FDCWD) _ = std.c.close(self.handle);
     }
 
     pub fn openFile(self: Dir, sub_path: []const u8, flags: OpenFlags) !File {
@@ -579,7 +597,7 @@ pub const Dir = struct {
             .EXCL = flags.exclusive,
             .CLOEXEC = true,
         };
-        const mode: std.c.mode_t = @as(std.c.mode_t, 0o644);
+        const mode: std.c.mode_t = @as(std.c.mode_t, 0o666); // The umask narrows it.
         const fd = std.c.openat(self.handle, zpath.ptr, o_flags, mode);
         if (fd < 0) {
             return mapOpenErrno();
@@ -602,11 +620,11 @@ pub const Dir = struct {
     pub fn access(self: Dir, sub_path: []const u8, options: AccessOptions) AccessError!void {
         _ = options;
         var buf: [4096]u8 = undefined;
-        const zpath = tmpZPath(&buf, sub_path) catch return AccessError.Unexpected;
+        const zpath = tmpZPath(&buf, sub_path) catch |err| return pathAccessError(err);
         // Use faccessat via libc; absolute paths resolve ignoring dirfd.
         // libc has `faccessat(dirfd, path, mode, flags)`; declare extern.
         const rc = faccessat(self.handle, zpath.ptr, 0, 0);
-        if (rc != 0) return error.FileNotFound;
+        if (rc != 0) return mapAccessErrno();
     }
 
     pub fn statFile(self: Dir, sub_path: []const u8) !Stat {
@@ -618,8 +636,7 @@ pub const Dir = struct {
     pub fn makePath(self: Dir, sub_path: []const u8) !void {
         // Recursive mkdir -p behavior.
         var buf: [4096]u8 = undefined;
-        if (sub_path.len >= buf.len) return error.NameTooLong;
-        @memcpy(buf[0..sub_path.len], sub_path);
+        _ = try tmpZPath(&buf, sub_path);
 
         var i: usize = 0;
         while (i < sub_path.len) : (i += 1) {
@@ -633,8 +650,8 @@ pub const Dir = struct {
         const rc = mkdirat_wrap(self.handle, @ptrCast(&buf[0]), 0o755);
         if (rc != 0) {
             // EEXIST is fine; other errors bubble up.
-            const errno = posix.errno(rc);
-            if (errno != .EXIST) return error.AccessDenied;
+            const err = mapMakeDirErrno();
+            if (err != error.PathAlreadyExists) return err;
         }
     }
 
@@ -642,26 +659,35 @@ pub const Dir = struct {
         var buf: [4096]u8 = undefined;
         const zpath = try tmpZPath(&buf, sub_path);
         const rc = mkdirat_wrap(self.handle, zpath.ptr, 0o755);
-        if (rc != 0) {
-            const errno = posix.errno(rc);
-            if (errno == .EXIST) return error.PathAlreadyExists;
-            return error.AccessDenied;
-        }
+        if (rc != 0) return mapMakeDirErrno();
     }
 
     pub fn deleteFile(self: Dir, sub_path: []const u8) DeleteError!void {
         var buf: [4096]u8 = undefined;
-        const zpath = tmpZPath(&buf, sub_path) catch return DeleteError.AccessDenied;
+        const zpath = try tmpZPath(&buf, sub_path);
         const rc = std.c.unlinkat(self.handle, zpath.ptr, 0);
         if (rc != 0) {
-            const errno = posix.errno(rc);
-            switch (errno) {
-                .NOENT => return DeleteError.FileNotFound,
-                .ACCES, .PERM => return DeleteError.AccessDenied,
-                .ISDIR => return DeleteError.IsDir,
-                .BUSY => return DeleteError.FileBusy,
-                else => return DeleteError.Unexpected,
+            const err: DeleteError = switch (posix.errno(rc)) {
+                .NOENT => error.FileNotFound,
+                .ACCES => error.AccessDenied,
+                .PERM => error.PermissionDenied,
+                .ISDIR => error.IsDir,
+                .BUSY => error.FileBusy,
+                .IO => error.FileSystem,
+                .LOOP => error.SymLinkLoop,
+                .NAMETOOLONG => error.NameTooLong,
+                .NOTDIR => error.NotDir,
+                .NOMEM => error.SystemResources,
+                .ROFS => error.ReadOnlyFileSystem,
+                else => error.Unexpected,
+            };
+            // Outside Linux, deleting a directory is reported as a permission error.
+            if (builtin.os.tag != .linux and (err == error.AccessDenied or err == error.PermissionDenied)) {
+                var st: std.c.Stat = undefined;
+                const stat_rc = std.c.fstatat(self.handle, zpath.ptr, &st, std.c.AT.SYMLINK_NOFOLLOW);
+                if (stat_rc == 0 and std.c.S.ISDIR(st.mode)) return error.IsDir;
             }
+            return err;
         }
     }
 
@@ -795,13 +821,20 @@ pub const Dir = struct {
     pub fn iterate(self: Dir) Iterator {
         // Open a fresh DIR* via dup to avoid consuming the caller's fd.
         const dup_fd = std.c.dup(self.handle);
-        const dir_ptr: ?*std.c.DIR = if (dup_fd >= 0) std.c.fdopendir(dup_fd) else null;
-        return Iterator{ .dir = dir_ptr, .first = true };
+        if (dup_fd < 0) return .{ .dir = null, .first = true, .open_error = mapOpenErrno() };
+        const dir_ptr = std.c.fdopendir(dup_fd) orelse {
+            const err = mapOpenErrno();
+            _ = std.c.close(dup_fd);
+            return .{ .dir = null, .first = true, .open_error = err };
+        };
+        return .{ .dir = dir_ptr, .first = true };
     }
 
     pub const Iterator = struct {
         dir: ?*std.c.DIR,
         first: bool,
+        /// Why `iterate` could not open the directory; `next` reports it.
+        open_error: ?anyerror = null,
 
         pub const Entry = struct {
             name: []const u8,
@@ -809,6 +842,7 @@ pub const Dir = struct {
         };
 
         pub fn next(self: *Iterator) !?Entry {
+            if (self.open_error) |err| return err;
             const dir = self.dir orelse return null;
             while (true) {
                 const ent = std.c.readdir(dir) orelse {
@@ -935,16 +969,72 @@ pub const Dir = struct {
     };
 };
 
+// These tables give each errno the error name Zig 0.15 gave it, because
+// Kira programs receive the names as strings.
+
 fn mapOpenErrno() anyerror {
     return switch (posix.errno(-1)) {
         .NOENT => error.FileNotFound,
         .EXIST => error.PathAlreadyExists,
-        .ACCES, .PERM => error.AccessDenied,
+        .ACCES => error.AccessDenied,
+        .PERM => error.PermissionDenied,
         .ISDIR => error.IsDir,
         .NOTDIR => error.NotDir,
         .LOOP => error.SymLinkLoop,
         .NAMETOOLONG => error.NameTooLong,
+        .INVAL => error.BadPathName,
+        .FBIG, .OVERFLOW => error.FileTooBig,
+        .MFILE => error.ProcessFdQuotaExceeded,
+        .NFILE => error.SystemFdQuotaExceeded,
+        .NODEV, .NXIO => error.NoDevice,
+        .NOMEM => error.SystemResources,
+        .NOSPC => error.NoSpaceLeft,
+        .BUSY => error.DeviceBusy,
+        .AGAIN => error.WouldBlock,
+        .TXTBSY => error.FileBusy,
         else => error.Unexpected,
+    };
+}
+
+fn mapMakeDirErrno() MakeDirError {
+    return switch (posix.errno(-1)) {
+        .ACCES => error.AccessDenied,
+        .PERM => error.PermissionDenied,
+        .DQUOT => error.DiskQuota,
+        .EXIST => error.PathAlreadyExists,
+        .LOOP => error.SymLinkLoop,
+        .MLINK => error.LinkQuotaExceeded,
+        .NAMETOOLONG => error.NameTooLong,
+        .NOENT => error.FileNotFound,
+        .NOMEM => error.SystemResources,
+        .NOSPC => error.NoSpaceLeft,
+        .NOTDIR => error.NotDir,
+        .ROFS => error.ReadOnlyFileSystem,
+        else => error.Unexpected,
+    };
+}
+
+/// Only a missing path is `FileNotFound`: `std.fs.exists` reads every other
+/// error as "it exists".
+fn mapAccessErrno() AccessError {
+    return switch (posix.errno(-1)) {
+        .NOENT, .NOTDIR => error.FileNotFound,
+        .ACCES => error.AccessDenied,
+        .PERM => error.PermissionDenied,
+        .ROFS => error.ReadOnlyFileSystem,
+        .LOOP => error.SymLinkLoop,
+        .NAMETOOLONG => error.NameTooLong,
+        .IO => error.InputOutput,
+        .NOMEM => error.SystemResources,
+        else => error.Unexpected,
+    };
+}
+
+/// No file can have a zero byte in its name, so such a path does not exist.
+fn pathAccessError(err: error{ NameTooLong, BadPathName }) AccessError {
+    return switch (err) {
+        error.NameTooLong => error.NameTooLong,
+        error.BadPathName => error.FileNotFound,
     };
 }
 
@@ -966,9 +1056,9 @@ pub fn cwd() Dir {
 pub fn accessAbsolute(absolute_path: []const u8, options: AccessOptions) AccessError!void {
     _ = options;
     var buf: [4096]u8 = undefined;
-    const zpath = tmpZPath(&buf, absolute_path) catch return AccessError.Unexpected;
+    const zpath = tmpZPath(&buf, absolute_path) catch |err| return pathAccessError(err);
     const rc = std.c.access(zpath.ptr, 0);
-    if (rc != 0) return AccessError.FileNotFound;
+    if (rc != 0) return mapAccessErrno();
 }
 
 pub fn selfExePath(out_buffer: []u8) ![]u8 {
@@ -1198,37 +1288,53 @@ pub const Child = struct {
         }
         argv_buf[self.argv.len] = null;
 
-        // Set up pipes for stdout/stderr if needed.
+        // Every pipe end is close-on-exec; `dup2` clears that on the child's copies.
         var stdout_pipe: [2]c_int = .{ -1, -1 };
+        errdefer closePipe(stdout_pipe);
         var stderr_pipe: [2]c_int = .{ -1, -1 };
-        if (self.stdout_behavior == .Pipe) {
-            if (pipe(&stdout_pipe) != 0) return error.PipeFailed;
-        }
-        if (self.stderr_behavior == .Pipe) {
-            if (pipe(&stderr_pipe) != 0) return error.PipeFailed;
-        }
+        errdefer closePipe(stderr_pipe);
+        if (self.stdout_behavior == .Pipe) stdout_pipe = try pipeCloexec();
+        if (self.stderr_behavior == .Pipe) stderr_pipe = try pipeCloexec();
+
+        // Carries the errno of a failed exec; a successful exec closes it empty.
+        var exec_pipe = try pipeCloexec();
+        errdefer closePipe(exec_pipe);
 
         const pid = std.c.fork();
         if (pid < 0) return error.ForkFailed;
         if (pid == 0) {
-            // Child process.
-            if (self.stdout_behavior == .Pipe) {
-                _ = std.c.close(stdout_pipe[0]);
-                _ = dup2(stdout_pipe[1], 1);
-                _ = std.c.close(stdout_pipe[1]);
+            // Child process: only async-signal-safe calls until exec.
+            if (self.stdin_behavior == .Ignore) {
+                const null_fd = std.c.open("/dev/null", .{ .ACCMODE = .RDONLY });
+                if (null_fd < 0 or dup2(null_fd, 0) < 0) reportExecFailure(exec_pipe[1]);
+                if (null_fd != 0) _ = std.c.close(null_fd);
             }
-            if (self.stderr_behavior == .Pipe) {
-                _ = std.c.close(stderr_pipe[0]);
-                _ = dup2(stderr_pipe[1], 2);
-                _ = std.c.close(stderr_pipe[1]);
-            }
+            if (self.stdout_behavior == .Pipe and dup2(stdout_pipe[1], 1) < 0) reportExecFailure(exec_pipe[1]);
+            if (self.stderr_behavior == .Pipe and dup2(stderr_pipe[1], 2) < 0) reportExecFailure(exec_pipe[1]);
             const argv_ptr: [*:null]const ?[*:0]const u8 = @ptrCast(argv_buf.ptr);
             _ = execvp(argv_buf[0].?, argv_ptr);
-            std.c.exit(127);
-            unreachable;
+            reportExecFailure(exec_pipe[1]);
         }
 
         self.pid = @intCast(pid);
+        _ = std.c.close(exec_pipe[1]);
+        exec_pipe[1] = -1;
+        var exec_errno: c_int = 0;
+        const n = (File{ .handle = exec_pipe[0] }).readAll(std.mem.asBytes(&exec_errno)) catch 0;
+        if (n == @sizeOf(c_int)) {
+            _ = self.wait() catch {}; // Reap it; the exec failure is the error to report.
+            return switch (@as(posix.E, @enumFromInt(exec_errno))) {
+                .NOENT => error.FileNotFound,
+                .ACCES => error.AccessDenied,
+                .PERM => error.PermissionDenied,
+                .NOTDIR => error.NotDir,
+                .NOEXEC => error.InvalidExe,
+                .@"2BIG", .NOMEM => error.SystemResources,
+                else => error.Unexpected,
+            };
+        }
+        _ = std.c.close(exec_pipe[0]);
+
         if (self.stdout_behavior == .Pipe) {
             _ = std.c.close(stdout_pipe[1]);
             self.stdout = File{ .handle = stdout_pipe[0] };
@@ -1237,6 +1343,27 @@ pub const Child = struct {
             _ = std.c.close(stderr_pipe[1]);
             self.stderr = File{ .handle = stderr_pipe[0] };
         }
+    }
+
+    fn pipeCloexec() ![2]c_int {
+        var fds: [2]c_int = undefined;
+        if (pipe(&fds) != 0) return error.PipeFailed;
+        for (fds) |fd| _ = std.c.fcntl(fd, std.c.F.SETFD, @as(c_int, std.c.FD_CLOEXEC));
+        return fds;
+    }
+
+    fn closePipe(fds: [2]c_int) void {
+        for (fds) |fd| if (fd >= 0) {
+            _ = std.c.close(fd);
+        };
+    }
+
+    /// Runs in the forked child: send errno to the parent, then leave without
+    /// running the parent's exit handlers.
+    fn reportExecFailure(exec_fd: c_int) noreturn {
+        const code: c_int = std.c._errno().*;
+        _ = std.c.write(exec_fd, std.mem.asBytes(&code), @sizeOf(c_int));
+        std.c._exit(127);
     }
 
     pub fn wait(self: *Child) !Term {
@@ -1275,12 +1402,47 @@ pub const Child = struct {
         max_output_bytes: usize = 50 * 1024 * 1024,
     };
 
+    /// Reads both pipes as data arrives, so a child filling one is never stuck
+    /// behind the other.
+    fn collectOutput(
+        self: *Child,
+        allocator: std.mem.Allocator,
+        stdout: *std.ArrayListUnmanaged(u8),
+        stderr: *std.ArrayListUnmanaged(u8),
+        max_output_bytes: usize,
+    ) !void {
+        const outputs = [2]*std.ArrayListUnmanaged(u8){ stdout, stderr };
+        const overflow_errors = [2]anyerror{ error.StdoutStreamTooLong, error.StderrStreamTooLong };
+        var fds = [2]posix.pollfd{
+            .{ .fd = self.stdout.?.handle, .events = posix.POLL.IN, .revents = 0 },
+            .{ .fd = self.stderr.?.handle, .events = posix.POLL.IN, .revents = 0 },
+        };
+        var open_count: usize = fds.len;
+        var chunk: [4096]u8 = undefined;
+        while (open_count > 0) {
+            _ = try posix.poll(&fds, -1);
+            for (&fds, outputs, overflow_errors) |*fd, output, overflow_error| {
+                if (fd.revents == 0) continue;
+                const n = try (File{ .handle = fd.fd }).read(&chunk);
+                if (n == 0) {
+                    fd.fd = -1; // poll skips negative descriptors.
+                    fd.revents = 0;
+                    open_count -= 1;
+                    continue;
+                }
+                if (output.items.len + n > max_output_bytes) return overflow_error;
+                try output.appendSlice(allocator, chunk[0..n]);
+            }
+        }
+    }
+
     /// Drop-in replacement for `std.process.Child.run` which was removed in
     /// Zig 0.16. Spawns the child with piped stdout/stderr, waits for it to
     /// exit, and returns both captured streams + the termination status.
     /// Caller owns the returned `stdout` / `stderr` slices.
     pub fn run(opts: RunOptions) !RunResult {
         var child = Child.init(opts.argv, opts.allocator);
+        child.stdin_behavior = .Ignore;
         child.stdout_behavior = .Pipe;
         child.stderr_behavior = .Pipe;
         try child.spawn();
@@ -1290,25 +1452,14 @@ pub const Child = struct {
         var stderr_buf = std.ArrayListUnmanaged(u8).empty;
         errdefer stderr_buf.deinit(opts.allocator);
 
-        if (child.stdout) |f| {
-            var tmp: [4096]u8 = undefined;
-            while (true) {
-                const n = f.read(&tmp) catch 0;
-                if (n == 0) break;
-                if (stdout_buf.items.len + n > opts.max_output_bytes) break;
-                try stdout_buf.appendSlice(opts.allocator, tmp[0..n]);
+        {
+            errdefer {
+                _ = std.c.kill(child.pid, .KILL);
+                _ = child.wait() catch {}; // Reap it; the read failure is the error to report.
             }
-            f.close();
-        }
-        if (child.stderr) |f| {
-            var tmp: [4096]u8 = undefined;
-            while (true) {
-                const n = f.read(&tmp) catch 0;
-                if (n == 0) break;
-                if (stderr_buf.items.len + n > opts.max_output_bytes) break;
-                try stderr_buf.appendSlice(opts.allocator, tmp[0..n]);
-            }
-            f.close();
+            defer child.stdout.?.close();
+            defer child.stderr.?.close();
+            try child.collectOutput(opts.allocator, &stdout_buf, &stderr_buf, opts.max_output_bytes);
         }
 
         const term = try child.wait();

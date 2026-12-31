@@ -22,7 +22,7 @@ Be respectful, inclusive, and constructive. We're all here to build something gr
 
 ### Prerequisites
 
-- [Zig](https://ziglang.org/download/) 0.14.0 or later
+- [Zig](https://ziglang.org/download/) 0.16.0
 - Git
 - A text editor with Kira syntax support (see `editors/`)
 

@@ -486,7 +486,7 @@ pub const DependencyResolver = struct {
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) return error.GitCloneFailed;
+        if (result.term != .Exited or result.term.Exited != 0) return error.GitCloneFailed;
     }
 
     /// Check all collected constraints for a package are mutually compatible.

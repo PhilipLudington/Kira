@@ -17,7 +17,7 @@ A functional programming language with explicit types and tracked effects, desig
 
 ### Prerequisites
 
-- [Zig](https://ziglang.org/download/) (0.14.0 or later)
+- [Zig](https://ziglang.org/download/) (0.16.0)
 
 ### Build from Source
 
