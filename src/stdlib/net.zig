@@ -1447,3 +1447,25 @@ test "http_request refuses a response that is cut short" {
         }
     }
 }
+
+test "http_request accepts a complete body that ends at the size limit" {
+    // One total just past 10 MB because of its headers, one because of its body.
+    inline for (.{ 10 * 1024 * 1024 - 10, 10 * 1024 * 1024 + 100 }) |body_len| {
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena.deinit();
+        const ctx = testCtx(arena.allocator());
+        defer closeAllHandles();
+        const listener, const port = try testListen(ctx);
+        var server = LoopbackServer{ .listener = listener, .response = "HTTP/1.1 200 OK\r\n\r\n" ++ "a" ** body_len };
+        const thread = try std.Thread.spawn(.{}, LoopbackServer.run, .{&server});
+
+        const url = try std.fmt.allocPrint(arena.allocator(), "http://127.0.0.1:{d}/", .{port});
+        const request = try testRequest(arena.allocator(), url, "", 5000);
+        const outcome = netHttpRequest(ctx, &.{request});
+        thread.join();
+
+        const response = try outcome;
+        try std.testing.expect(response == .ok);
+        try std.testing.expectEqual(body_len, response.ok.record.fields.get("body").?.string.len);
+    }
+}
