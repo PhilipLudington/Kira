@@ -43,7 +43,7 @@
 
 **Deferred:** after the Zig 0.16 port — Zig 0.15 builds did the same, and the fix needs a decision on the allowed body size.
 
-**System:** HTTP body reading — netRead, netHttpRequest, parseContentLength in `src/stdlib/net.zig`
+**System:** HTTP body reading — netRead, netHttpRequest, parseContentLength in `src/stdlib/net.zig`; kira_net_http_request, the C client `src/codegen.zig` emits for `kira build`
 
 **Description:** `std.net.read` stops at 1 MB and `std.net.http_request` at 10 MB while they look for the end of the headers. Once a `Content-Length` header is found, neither limit applies: the body is read until the declared length arrives or the other side stops. The other side can declare any length and keep sending.
 
@@ -53,10 +53,82 @@
 
 **Expected:** The call returns an error once the body passes a fixed limit.
 
-**Actual:** Memory grows for as long as data arrives: 600 MB sent took the program to 2.3 GB. `std.net.read` has the same loop on the server side; that side was read, not run.
+**Actual:** Memory grows for as long as data arrives: 600 MB sent took the program to 2.3 GB. `std.net.read` has the same loop on the server side; that side was read, not run. The compiled client has no limit on any response, with or without a declared length, and no timeout (read, not run).
 
-**Open decision:** Which body sizes to allow. Honest bodies over 1 MB (requests) and 10 MB (responses) work today, so applying the header limits to bodies would refuse them.
+**Open decision:** Which body sizes to allow. Honest bodies with a declared length over 1 MB (requests) and 10 MB (responses) work today, so applying the header limits to them would refuse them.
 
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker and code-reviewer-b; the client side reproduced by the main loop.
+
+---
+
+## [ ] Bug KI-A6BZ: A compiled program's HTTP request sends stack memory when the URL is long
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — the port does not change this code, and Zig 0.15 builds emit the same C.
+
+**System:** compiled HTTP client — kira_net_http_request, emitted by emitPreamble in `src/codegen.zig`
+
+**Description:** The emitted C formats the request into a 4096-byte buffer with `snprintf`, then sends the length `snprintf` returns. That length is the untruncated one, so a longer request reads past the buffer.
+
+**Steps to reproduce:**
+1. `kira build` a program that calls `std.net.http_request` with an 8,000-character path, and compile the emitted C with `-fsanitize=address`.
+2. Run it against a local server that logs what it receives.
+
+**Expected:** The call returns an error, or sends the whole request.
+
+**Actual:** AddressSanitizer reports a stack-buffer-overflow in `send`. Without it, the server received 8,054 bytes, and those past the first 4,096 were not from the URL.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker; reproduced by the main loop.
+
+---
+
+## [ ] Bug KI-5BAH: A compiled program's HTTP request accepts line breaks in the URL
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — the port does not change this code, and Zig 0.15 builds emit the same C.
+
+**System:** compiled HTTP client — kira_net_http_request, emitted by emitPreamble in `src/codegen.zig`
+
+**Description:** The emitted C copies the URL's host and path into the request without checking for CR or LF, so untrusted text in a URL can add header lines or a second request. The interpreter refuses such a URL with `InvalidUrl`.
+
+**Steps to reproduce:**
+1. `kira build` a program that requests `http://127.0.0.1:PORT/a HTTP/1.1\r\nX-Injected: yes\r\nX: `, and compile the emitted C.
+2. Run it against a local server that logs what it receives.
+
+**Expected:** The call returns an error and sends nothing, as `kira run` does.
+
+**Actual:** The server receives `X-Injected: yes` as a header line of its own.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker; reproduced by the main loop.
+
+---
+
+## [ ] Bug KI-CSPD: A compiled program sends https requests unencrypted
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — the port does not change this code, and Zig 0.15 builds emit the same C.
+
+**System:** compiled HTTP client — kira_net_http_request, emitted by emitPreamble in `src/codegen.zig`
+
+**Description:** For an `https://` URL the emitted C only changes the default port to 443. It then sends the request as plain text, so anyone on the network path can read the URL and forge the response.
+
+**Steps to reproduce:**
+1. `kira build` a program that requests `https://127.0.0.1:PORT/?token=x`, and compile the emitted C.
+2. Run it against a local server that logs what it receives.
+
+**Expected:** The request is encrypted, or the call returns an error.
+
+**Actual:** The server receives `GET /?token=x HTTP/1.1` as plain text, and the call returns `Ok`.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker; reproduced by the main loop.
