@@ -132,3 +132,51 @@
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — security-checker; reproduced by the main loop.
+
+---
+
+## [ ] Bug KI-8PZE: A compiled program sends every HTTP request as a GET
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — the port does not change this code, and Zig 0.15 builds emit the same C.
+
+**System:** compiled HTTP client — kira_net_http_request, emitted by emitPreamble in `src/codegen.zig`
+
+**Description:** The emitted C reads only the URL from the request record. It ignores the method, headers, body and timeout.
+
+**Steps to reproduce:**
+1. `kira build` a program that calls `std.net.http_request` with method `POST` and body `Some("hi")`, and compile the emitted C.
+2. Run it against a local server that logs what it receives.
+
+**Expected:** The server receives a `POST` with the body `hi`, as from `kira run`.
+
+**Actual:** The server receives `GET /p HTTP/1.1` with no body, and the call returns `Ok`. Headers and timeout were read in the code, not run.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b; reproduced by the main loop.
+
+---
+
+## [ ] Bug KI-627Q: HTTP responses sent in chunks are returned undecoded
+
+**Status:** Open
+
+**Deferred:** after the Zig 0.16 port — Zig 0.15 builds did the same, and decoding is new code whose size limit depends on the decision in Bug KI-SS65.
+
+**System:** HTTP body reading — netRead, netHttpRequest, parseContentLength in `src/stdlib/net.zig`; kira_net_http_request, the C client `src/codegen.zig` emits for `kira build`
+
+**Description:** `std.net.http_request` sends HTTP/1.1 requests, so a server may answer with `Transfer-Encoding: chunked`. The client does not decode that form. The chunk sizes stay in the body, and a chunked response cut off partway is returned as `Ok`.
+
+**Steps to reproduce:**
+1. Run a local server that answers with `Transfer-Encoding: chunked` and the body `hello` as one chunk.
+2. Call `std.net.http_request` on it.
+
+**Expected:** The body is `hello`. A response that ends before its last chunk is an error.
+
+**Actual:** The call returns `Ok` with a 15-character body that includes the chunk framing.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
