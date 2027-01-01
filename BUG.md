@@ -230,3 +230,24 @@
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** /qa-review fix-check on chore/zig-0.16-port, 2026-12-31 — code-reviewer-b, by a run.
+
+---
+
+## [ ] Bug KI-WUDF: `kira build` fails on kira-http with undefined variable 'std'
+
+**Status:** Open
+
+**System:** build lowering — cause not yet traced; the message comes from `kira build` in `src/main.zig` and `src/ir/lower.zig`
+
+**Description:** `kira build` fails on two kira-http files that `kira check` accepts. The files tried in the other libraries generate C. The error names the file being built, but the position 519:73 is not in it: `src/client.ki` has 399 lines. It matches line 519 of the imported `src/url.ki`, where `std.string.from_char` is called inside a `match` arm.
+
+**Steps to reproduce:**
+1. In kira-http, run `kira build src/client.ki`, then `kira build src/server.ki`.
+
+**Expected:** Both generate C, since `kira check` passes.
+
+**Actual:** Both stop with `undefined variable 'std'` at 519:73.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** Kira session, mail `bug-build-undefined-std`, 2026-12-30; reproduced on Zig 0.16 on 2027-01-01.
