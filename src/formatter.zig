@@ -25,7 +25,7 @@ pub const Formatter = struct {
 
     pub fn init(allocator: Allocator) Formatter {
         return .{
-            .buffer = .{},
+            .buffer = .empty,
             .allocator = allocator,
             .indent_level = 0,
         };

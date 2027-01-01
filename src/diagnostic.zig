@@ -5,6 +5,7 @@
 //! "Did you mean?" suggestions.
 
 const std = @import("std");
+const compat = @import("compat");
 const lexer = @import("lexer/root.zig");
 
 pub const Location = lexer.Location;
@@ -468,7 +469,7 @@ pub fn findSuggestion(name: []const u8, candidates: []const []const u8) ?[]const
 }
 
 /// Check if a file descriptor is connected to a TTY
-pub fn isTTY(file: std.fs.File) bool {
+pub fn isTTY(file: compat.File) bool {
     return file.supportsAnsiEscapeCodes();
 }
 
@@ -580,8 +581,8 @@ test "renderer single-token caret" {
     };
 
     var buf: [1024]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try renderer.render(fbs.writer(), diag);
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try renderer.render(&fbs, diag);
     const output = fbs.getWritten();
 
     try std.testing.expect(std.mem.indexOf(u8, output, "error: undefined variable 'x'") != null);
@@ -603,8 +604,8 @@ test "renderer multi-token underline" {
     };
 
     var buf: [1024]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try renderer.render(fbs.writer(), diag);
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try renderer.render(&fbs, diag);
     const output = fbs.getWritten();
 
     // Should have multi-char underline for "foo + bar" (9 chars)
@@ -624,8 +625,8 @@ test "renderer with tab handling" {
     };
 
     var buf: [2048]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try renderer.render(fbs.writer(), diag);
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try renderer.render(&fbs, diag);
     const output = fbs.getWritten();
 
     // Tab should be expanded in displayed source
@@ -648,8 +649,8 @@ test "renderer with suggestion" {
     };
 
     var buf: [1024]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try renderer.render(fbs.writer(), diag);
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try renderer.render(&fbs, diag);
     const output = fbs.getWritten();
 
     try std.testing.expect(std.mem.indexOf(u8, output, "did you mean 'println'?") != null);
@@ -676,8 +677,8 @@ test "renderer with related info" {
     };
 
     var buf: [2048]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buf);
-    try renderer.render(fbs.writer(), diag);
+    var fbs = compat.FixedBufferWriter{ .buf = &buf };
+    try renderer.render(&fbs, diag);
     const output = fbs.getWritten();
 
     try std.testing.expect(std.mem.indexOf(u8, output, "note: first defined here") != null);
@@ -686,6 +687,6 @@ test "renderer with related info" {
 
 test "isTTY returns bool" {
     // Just verify it doesn't crash - actual TTY detection depends on environment
-    const stderr = std.fs.File.stderr();
+    const stderr = compat.File.stderr();
     _ = isTTY(stderr);
 }

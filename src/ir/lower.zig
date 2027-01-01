@@ -71,7 +71,7 @@ pub const Lowerer = struct {
 
     /// Maps local function names to qualified IR names for cross-module resolution.
     /// Rebuilt for each module being lowered.
-    import_map: std.StringArrayHashMapUnmanaged([]const u8) = .{},
+    import_map: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
     /// Module prefix for the current module being lowered (null for entry module).
     current_module_prefix: ?[]const u8 = null,
 
@@ -94,13 +94,13 @@ pub const Lowerer = struct {
         return .{
             .allocator = allocator,
             .module = Module.init(allocator),
-            .scope_stack = .{},
+            .scope_stack = .empty,
             .current_func_idx = null,
             .current_block = ir.no_block,
             .break_target = null,
-            .float_refs = .{},
-            .string_refs = .{},
-            .char_refs = .{},
+            .float_refs = .empty,
+            .string_refs = .empty,
+            .char_refs = .empty,
         };
     }
 
@@ -207,7 +207,7 @@ pub const Lowerer = struct {
     /// e.g., "logic.repl" → "logic_repl"
     fn modulePathToPrefix(self: *Lowerer, module_path: []const u8) ?[]const u8 {
         const alloc = self.irAlloc();
-        var buf = std.ArrayListUnmanaged(u8){};
+        var buf = std.ArrayListUnmanaged(u8).empty;
         buf.appendSlice(alloc, module_path) catch return null;
         // Replace dots with underscores
         for (buf.items) |*ch| {
@@ -220,7 +220,7 @@ pub const Lowerer = struct {
     fn qualifiedName(self: *Lowerer, name: []const u8) []const u8 {
         const prefix = self.current_module_prefix orelse return name;
         const alloc = self.irAlloc();
-        var buf = std.ArrayListUnmanaged(u8){};
+        var buf = std.ArrayListUnmanaged(u8).empty;
         buf.appendSlice(alloc, prefix) catch return name;
         buf.appendSlice(alloc, "__") catch return name;
         buf.appendSlice(alloc, name) catch return name;
@@ -237,7 +237,7 @@ pub const Lowerer = struct {
         for (program.imports) |imp| {
             const imp_path = joinModulePath(alloc, imp.path) orelse continue;
             const imp_prefix = blk: {
-                var buf = std.ArrayListUnmanaged(u8){};
+                var buf = std.ArrayListUnmanaged(u8).empty;
                 buf.appendSlice(alloc, imp_path) catch continue;
                 for (buf.items) |*ch| {
                     if (ch.* == '.') ch.* = '_';
@@ -302,7 +302,7 @@ pub const Lowerer = struct {
 
     fn makeQualifiedName(self: *Lowerer, alloc: Allocator, prefix: []const u8, name: []const u8) ?[]const u8 {
         _ = self;
-        var buf = std.ArrayListUnmanaged(u8){};
+        var buf = std.ArrayListUnmanaged(u8).empty;
         buf.appendSlice(alloc, prefix) catch return null;
         buf.appendSlice(alloc, "__") catch return null;
         buf.appendSlice(alloc, name) catch return null;
@@ -311,7 +311,7 @@ pub const Lowerer = struct {
 
     fn joinModulePath(alloc: Allocator, path: [][]const u8) ?[]const u8 {
         if (path.len == 0) return null;
-        var buf = std.ArrayListUnmanaged(u8){};
+        var buf = std.ArrayListUnmanaged(u8).empty;
         for (path, 0..) |segment, i| {
             if (i > 0) buf.append(alloc, '.') catch return null;
             buf.appendSlice(alloc, segment) catch return null;
@@ -332,7 +332,7 @@ pub const Lowerer = struct {
             .name = "Option",
             .kind = .{ .sum_type = .{
                 .variants = blk: {
-                    var v = std.ArrayListUnmanaged(ir.VariantDecl){};
+                    var v = std.ArrayListUnmanaged(ir.VariantDecl).empty;
                     v.append(alloc, .{ .name = "None", .tag = 0, .field_count = 0 }) catch return LowerError.OutOfMemory;
                     v.append(alloc, .{ .name = "Some", .tag = 1, .field_count = 1 }) catch return LowerError.OutOfMemory;
                     break :blk v.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
@@ -345,7 +345,7 @@ pub const Lowerer = struct {
             .name = "Result",
             .kind = .{ .sum_type = .{
                 .variants = blk: {
-                    var v = std.ArrayListUnmanaged(ir.VariantDecl){};
+                    var v = std.ArrayListUnmanaged(ir.VariantDecl).empty;
                     v.append(alloc, .{ .name = "Ok", .tag = 0, .field_count = 1 }) catch return LowerError.OutOfMemory;
                     v.append(alloc, .{ .name = "Err", .tag = 1, .field_count = 1 }) catch return LowerError.OutOfMemory;
                     break :blk v.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
@@ -358,7 +358,7 @@ pub const Lowerer = struct {
             .name = "List",
             .kind = .{ .sum_type = .{
                 .variants = blk: {
-                    var v = std.ArrayListUnmanaged(ir.VariantDecl){};
+                    var v = std.ArrayListUnmanaged(ir.VariantDecl).empty;
                     v.append(alloc, .{ .name = "Nil", .tag = 0, .field_count = 0 }) catch return LowerError.OutOfMemory;
                     v.append(alloc, .{ .name = "Cons", .tag = 1, .field_count = 2 }) catch return LowerError.OutOfMemory;
                     break :blk v.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
@@ -522,7 +522,7 @@ pub const Lowerer = struct {
         self.current_block = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
 
         // Set up params as instructions (C5 fix: params get proper ValueRefs)
-        var params = std.ArrayListUnmanaged(Function.Param){};
+        var params = std.ArrayListUnmanaged(Function.Param).empty;
         try self.pushScope();
         errdefer self.popScope();
 
@@ -571,9 +571,9 @@ pub const Lowerer = struct {
         const alloc = self.irAlloc();
         const kind: ir.TypeDeclKind = switch (td.definition) {
             .sum_type => |st| blk: {
-                var variants = std.ArrayListUnmanaged(ir.VariantDecl){};
+                var variants = std.ArrayListUnmanaged(ir.VariantDecl).empty;
                 for (st.variants, 0..) |v, i| {
-                    var field_decls = std.ArrayListUnmanaged(ir.FieldDecl){};
+                    var field_decls = std.ArrayListUnmanaged(ir.FieldDecl).empty;
                     const field_count: u32 = if (v.fields) |fields| switch (fields) {
                         .tuple_fields => |tf| fc: {
                             for (tf, 0..) |ft, fi| {
@@ -608,7 +608,7 @@ pub const Lowerer = struct {
                 } };
             },
             .product_type => |pt| blk: {
-                var fields = std.ArrayListUnmanaged(ir.FieldDecl){};
+                var fields = std.ArrayListUnmanaged(ir.FieldDecl).empty;
                 for (pt.fields, 0..) |f, i| {
                     fields.append(alloc, .{
                         .name = f.name,
@@ -665,7 +665,7 @@ pub const Lowerer = struct {
 
             self.current_block = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
 
-            var params = std.ArrayListUnmanaged(Function.Param){};
+            var params = std.ArrayListUnmanaged(Function.Param).empty;
             try self.pushScope();
             errdefer self.popScope();
 
@@ -712,7 +712,7 @@ pub const Lowerer = struct {
         // Lower test blocks as functions named "test:<name>"
         var func = Function.init(alloc);
         // Allocate a combined test name
-        var name_buf = std.ArrayListUnmanaged(u8){};
+        var name_buf = std.ArrayListUnmanaged(u8).empty;
         name_buf.appendSlice(alloc, "test:") catch return LowerError.OutOfMemory;
         name_buf.appendSlice(alloc, td.name) catch return LowerError.OutOfMemory;
         func.name = name_buf.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
@@ -743,7 +743,7 @@ pub const Lowerer = struct {
 
         // Lower bench blocks as functions named "bench:<name>"
         var func = Function.init(alloc);
-        var name_buf = std.ArrayListUnmanaged(u8){};
+        var name_buf = std.ArrayListUnmanaged(u8).empty;
         name_buf.appendSlice(alloc, "bench:") catch return LowerError.OutOfMemory;
         name_buf.appendSlice(alloc, bd.name) catch return LowerError.OutOfMemory;
         func.name = name_buf.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
@@ -1146,12 +1146,12 @@ pub const Lowerer = struct {
 
         const tag = try self.emit(.{ .get_tag = subject });
 
-        var cases = std.ArrayListUnmanaged(Terminator.SwitchCase){};
+        var cases = std.ArrayListUnmanaged(Terminator.SwitchCase).empty;
         var default_block: ?BlockId = null;
 
         // Create blocks and cases for each arm
         const ArmBlock = struct { block: BlockId, arm_idx: usize };
-        var arm_blocks = std.ArrayListUnmanaged(ArmBlock){};
+        var arm_blocks = std.ArrayListUnmanaged(ArmBlock).empty;
 
         for (arms, 0..) |*arm, idx| {
             const arm_blk = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
@@ -1421,7 +1421,7 @@ pub const Lowerer = struct {
 
         // Check for builtin calls (std.io.println, etc.)
         if (self.tryResolveBuiltin(call.callee)) |builtin_name| {
-            var args = std.ArrayListUnmanaged(ValueRef){};
+            var args = std.ArrayListUnmanaged(ValueRef).empty;
             for (call.arguments) |arg| {
                 args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1433,7 +1433,7 @@ pub const Lowerer = struct {
 
         // Check for direct named function calls (avoid indirect call overhead)
         if (self.tryResolveFuncName(call.callee)) |func_name| {
-            var args = std.ArrayListUnmanaged(ValueRef){};
+            var args = std.ArrayListUnmanaged(ValueRef).empty;
             for (call.arguments) |arg| {
                 args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1450,7 +1450,7 @@ pub const Lowerer = struct {
 
         // General case: indirect call through a value
         const callee = try self.lowerExpression(call.callee);
-        var args = std.ArrayListUnmanaged(ValueRef){};
+        var args = std.ArrayListUnmanaged(ValueRef).empty;
         for (call.arguments) |arg| {
             args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
         }
@@ -1539,7 +1539,7 @@ pub const Lowerer = struct {
             const ref = try self.emit(.{ .call_builtin = .{
                 .name = builtin_name,
                 .args = blk: {
-                    var a = std.ArrayListUnmanaged(ValueRef){};
+                    var a = std.ArrayListUnmanaged(ValueRef).empty;
                     a.append(alloc, arg) catch return LowerError.OutOfMemory;
                     break :blk a.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
                 },
@@ -1558,7 +1558,7 @@ pub const Lowerer = struct {
             const ref = try self.emit(.{ .call_builtin = .{
                 .name = builtin_name,
                 .args = blk: {
-                    var a = std.ArrayListUnmanaged(ValueRef){};
+                    var a = std.ArrayListUnmanaged(ValueRef).empty;
                     a.append(alloc, arg) catch return LowerError.OutOfMemory;
                     break :blk a.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
                 },
@@ -1579,7 +1579,7 @@ pub const Lowerer = struct {
             return try self.emit(.{ .call_builtin = .{
                 .name = builtin_name,
                 .args = blk: {
-                    var a = std.ArrayListUnmanaged(ValueRef){};
+                    var a = std.ArrayListUnmanaged(ValueRef).empty;
                     a.append(alloc, arg) catch return LowerError.OutOfMemory;
                     break :blk a.toOwnedSlice(alloc) catch return LowerError.OutOfMemory;
                 },
@@ -1588,7 +1588,7 @@ pub const Lowerer = struct {
 
         if (eql(u8, name, "assert")) {
             // assert(condition, message) or assert(condition)
-            var args = std.ArrayListUnmanaged(ValueRef){};
+            var args = std.ArrayListUnmanaged(ValueRef).empty;
             for (call.arguments) |arg| {
                 args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1599,7 +1599,7 @@ pub const Lowerer = struct {
         }
 
         if (eql(u8, name, "print") or eql(u8, name, "println")) {
-            var args = std.ArrayListUnmanaged(ValueRef){};
+            var args = std.ArrayListUnmanaged(ValueRef).empty;
             for (call.arguments) |arg| {
                 args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1617,7 +1617,7 @@ pub const Lowerer = struct {
 
         // Check for builtin method calls (std.io.println, etc.)
         if (self.tryResolveMethodBuiltin(mc.object, mc.method)) |builtin_name| {
-            var args = std.ArrayListUnmanaged(ValueRef){};
+            var args = std.ArrayListUnmanaged(ValueRef).empty;
             for (mc.arguments) |arg| {
                 args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1634,7 +1634,7 @@ pub const Lowerer = struct {
 
         // General case: lower object and emit method_call instruction
         const obj = try self.lowerExpression(mc.object);
-        var args = std.ArrayListUnmanaged(ValueRef){};
+        var args = std.ArrayListUnmanaged(ValueRef).empty;
         for (mc.arguments) |arg| {
             args.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
         }
@@ -1882,7 +1882,7 @@ pub const Lowerer = struct {
 
     fn lowerTupleLiteral(self: *Lowerer, tl: *const Expression.TupleLiteral) LowerError!ValueRef {
         const alloc = self.irAlloc();
-        var elems = std.ArrayListUnmanaged(ValueRef){};
+        var elems = std.ArrayListUnmanaged(ValueRef).empty;
         for (tl.elements) |elem| {
             elems.append(alloc, try self.lowerExpression(elem)) catch return LowerError.OutOfMemory;
         }
@@ -1891,7 +1891,7 @@ pub const Lowerer = struct {
 
     fn lowerArrayLiteral(self: *Lowerer, al: *const Expression.ArrayLiteral) LowerError!ValueRef {
         const alloc = self.irAlloc();
-        var elems = std.ArrayListUnmanaged(ValueRef){};
+        var elems = std.ArrayListUnmanaged(ValueRef).empty;
         for (al.elements) |elem| {
             elems.append(alloc, try self.lowerExpression(elem)) catch return LowerError.OutOfMemory;
         }
@@ -1900,8 +1900,8 @@ pub const Lowerer = struct {
 
     fn lowerRecordLiteral(self: *Lowerer, rl: *const Expression.RecordLiteral) LowerError!ValueRef {
         const alloc = self.irAlloc();
-        var names = std.ArrayListUnmanaged([]const u8){};
-        var vals = std.ArrayListUnmanaged(ValueRef){};
+        var names = std.ArrayListUnmanaged([]const u8).empty;
+        var vals = std.ArrayListUnmanaged(ValueRef).empty;
         for (rl.fields) |field| {
             names.append(alloc, field.name) catch return LowerError.OutOfMemory;
             vals.append(alloc, try self.lowerExpression(field.value)) catch return LowerError.OutOfMemory;
@@ -1923,7 +1923,7 @@ pub const Lowerer = struct {
     fn lowerVariantConstructor(self: *Lowerer, vc: *const Expression.VariantConstructor) LowerError!ValueRef {
         const alloc = self.irAlloc();
         const payload: ?[]const ValueRef = if (vc.arguments) |args| blk: {
-            var vals = std.ArrayListUnmanaged(ValueRef){};
+            var vals = std.ArrayListUnmanaged(ValueRef).empty;
             for (args) |arg| {
                 vals.append(alloc, try self.lowerExpression(arg)) catch return LowerError.OutOfMemory;
             }
@@ -1952,16 +1952,16 @@ pub const Lowerer = struct {
 
         // H8: collect captures BEFORE switching function context, so we can
         // check outer float_refs for capture propagation.
-        var capture_names = std.ArrayListUnmanaged([]const u8){};
+        var capture_names = std.ArrayListUnmanaged([]const u8).empty;
         defer capture_names.deinit(self.allocator);
-        var capture_refs = std.ArrayListUnmanaged(ValueRef){};
+        var capture_refs = std.ArrayListUnmanaged(ValueRef).empty;
         defer capture_refs.deinit(self.allocator);
         try self.collectFreeVariables(cl.body, &capture_names, &capture_refs);
 
         // Record which captures are float/char-typed (from outer scope) before clearing
-        var capture_is_float = std.ArrayListUnmanaged(bool){};
+        var capture_is_float = std.ArrayListUnmanaged(bool).empty;
         defer capture_is_float.deinit(self.allocator);
-        var capture_is_char = std.ArrayListUnmanaged(bool){};
+        var capture_is_char = std.ArrayListUnmanaged(bool).empty;
         defer capture_is_char.deinit(self.allocator);
         for (capture_refs.items) |outer_ref| {
             capture_is_float.append(self.allocator, self.float_refs.contains(outer_ref)) catch return LowerError.OutOfMemory;
@@ -1971,11 +1971,11 @@ pub const Lowerer = struct {
         // Switch to closure function context with fresh float/string/char tracking.
         // Use a nested block so errdefer cleanup is scoped to closure lowering only.
         const saved_float_refs = self.float_refs;
-        self.float_refs = .{};
+        self.float_refs = .empty;
         const saved_string_refs = self.string_refs;
-        self.string_refs = .{};
+        self.string_refs = .empty;
         const saved_char_refs = self.char_refs;
-        self.char_refs = .{};
+        self.char_refs = .empty;
 
         self.current_func_idx = func_idx;
 
@@ -1994,7 +1994,7 @@ pub const Lowerer = struct {
             self.current_block = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
 
             // C5 fix: use param instructions instead of freshValue
-            var params = std.ArrayListUnmanaged(Function.Param){};
+            var params = std.ArrayListUnmanaged(Function.Param).empty;
             try self.pushScope();
             errdefer self.popScope();
 
@@ -2013,7 +2013,7 @@ pub const Lowerer = struct {
             self.currentFunc().?.return_type_name = astTypeToName(cl.return_type);
 
             // Define captures in the closure's scope, propagating float/char status
-            var captures = std.ArrayListUnmanaged(Function.Capture){};
+            var captures = std.ArrayListUnmanaged(Function.Capture).empty;
             for (capture_names.items, 0..) |name, i| {
                 const cap_ref = try self.emit(.{ .capture = @intCast(i) });
                 if (capture_is_float.items[i]) try self.markFloat(cap_ref);
@@ -2098,7 +2098,7 @@ pub const Lowerer = struct {
         const context_type = inferTypeFromArms(me.arms) orelse self.inferTypeFromSubject(subject);
 
         const merge_blk = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
-        var incoming = std.ArrayListUnmanaged(Instruction.PhiIncoming){};
+        var incoming = std.ArrayListUnmanaged(Instruction.PhiIncoming).empty;
 
         for (me.arms) |*arm| {
             const arm_blk = self.currentFunc().?.addBlock(alloc) catch return LowerError.OutOfMemory;
@@ -2179,7 +2179,7 @@ pub const Lowerer = struct {
 
     fn lowerInterpolatedString(self: *Lowerer, is: *const Expression.InterpolatedString) LowerError!ValueRef {
         const alloc = self.irAlloc();
-        var parts = std.ArrayListUnmanaged(ValueRef){};
+        var parts = std.ArrayListUnmanaged(ValueRef).empty;
         for (is.parts) |part| {
             const ref = switch (part) {
                 .literal => |lit| try self.emit(.{ .const_string = lit }),

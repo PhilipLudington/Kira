@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast = @import("../ast/root.zig");
 const symbols = @import("../symbols/root.zig");
 
@@ -322,8 +323,8 @@ pub const ResolvedType = struct {
 
     /// Convert to a string (allocates)
     pub fn toString(self: ResolvedType, allocator: Allocator) ![]const u8 {
-        var list = std.ArrayListUnmanaged(u8){};
-        try self.writeTypeName(list.writer(allocator));
+        var list = std.ArrayListUnmanaged(u8).empty;
+        try self.writeTypeName(compat.listWriter(&list, allocator));
         return list.toOwnedSlice(allocator);
     }
 };

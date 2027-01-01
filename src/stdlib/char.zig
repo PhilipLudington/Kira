@@ -15,7 +15,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.char module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "from_i32", root.makeBuiltin("from_i32", &charFromI32));

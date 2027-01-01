@@ -45,8 +45,8 @@ pub const Scope = struct {
             .id = id,
             .kind = kind,
             .parent_id = parent_id,
-            .symbols = .{},
-            .children = .{},
+            .symbols = .empty,
+            .children = .empty,
         };
     }
 
@@ -88,7 +88,7 @@ pub const Scope = struct {
 
     /// Get all symbol names in this scope
     pub fn symbolNames(self: Scope, allocator: Allocator) ![][]const u8 {
-        var names = std.ArrayListUnmanaged([]const u8){};
+        var names = std.ArrayListUnmanaged([]const u8).empty;
         var it = self.symbols.keyIterator();
         while (it.next()) |key| {
             try names.append(allocator, key.*);

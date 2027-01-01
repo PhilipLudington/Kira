@@ -43,7 +43,7 @@ pub const net = @import("net.zig");
 /// Each module is registered as a record with its functions as fields.
 pub fn registerStdlib(allocator: Allocator, env: *Environment) !void {
     // Create std namespace record with all submodules
-    var std_fields = std.StringArrayHashMapUnmanaged(Value){};
+    var std_fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer std_fields.deinit(allocator);
 
     // Register each submodule as a record in the std namespace

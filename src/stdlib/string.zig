@@ -41,7 +41,7 @@ fn makeOk(allocator: Allocator, value: Value) InterpreterError!Value {
 
 /// Create the std.string module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "length", root.makeBuiltin("length", &stringLength));
@@ -128,7 +128,7 @@ fn stringSplit(ctx: BuiltinContext, args: []const Value) InterpreterError!Value 
     };
 
     // Collect parts into a temporary array
-    var parts = std.ArrayListUnmanaged(Value){};
+    var parts = std.ArrayListUnmanaged(Value).empty;
     defer parts.deinit(ctx.allocator);
 
     var iter = std.mem.splitSequence(u8, str, delim);
@@ -527,7 +527,7 @@ fn stringChars(ctx: BuiltinContext, args: []const Value) InterpreterError!Value 
     const utf8_view = std.unicode.Utf8View.initUnchecked(str);
 
     // Collect all characters into an array first
-    var chars_list = std.ArrayListUnmanaged(Value){};
+    var chars_list = std.ArrayListUnmanaged(Value).empty;
     defer chars_list.deinit(ctx.allocator);
 
     var iter = utf8_view.iterator();

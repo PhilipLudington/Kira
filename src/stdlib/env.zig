@@ -39,7 +39,7 @@ pub fn freeArgsValues(allocator: Allocator, values: []const Value) void {
 
 /// Create the std.env module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // args() returns [string] - array of command-line arguments

@@ -28,6 +28,14 @@ pub fn build(b: *std.Build) void {
     // to our consumers. We must give it a name because a Zig package can expose
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
+    // Compatibility shim for Zig 0.16 API removals, shared by root and main.
+    const compat_mod = b.addModule("compat", .{
+        .root_source_file = b.path("src/compat.zig"),
+        .target = target,
+        // The shim calls libc directly. macOS always links it; Linux must be told.
+        .link_libc = true,
+    });
+
     const mod = b.addModule("Kira", .{
         // The root source file is the "entry point" of this module. Users of
         // this module will only be able to access public declarations contained
@@ -39,6 +47,9 @@ pub fn build(b: *std.Build) void {
         // Later on we'll use this module as the root module of a test executable
         // which requires us to specify a target.
         .target = target,
+        .imports = &.{
+            .{ .name = "compat", .module = compat_mod },
+        },
     });
 
     // Here we define an executable. An executable needs to have a root module
@@ -79,6 +90,7 @@ pub fn build(b: *std.Build) void {
                 // can be extremely useful in case of collisions (which can happen
                 // importing modules from different packages).
                 .{ .name = "Kira", .module = mod },
+                .{ .name = "compat", .module = compat_mod },
             },
         }),
     });
@@ -132,6 +144,12 @@ pub fn build(b: *std.Build) void {
         .root_module = exe.root_module,
     });
 
+    // The compat shim is its own module, so it needs its own test executable.
+    const compat_tests = b.addTest(.{
+        .root_module = compat_mod,
+    });
+    const run_compat_tests = b.addRunArtifact(compat_tests);
+
     // A run step that will run the second test executable.
     const run_exe_tests = b.addRunArtifact(exe_tests);
 
@@ -143,6 +161,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
             .imports = &.{
                 .{ .name = "Kira", .module = mod },
+                .{ .name = "compat", .module = compat_mod },
             },
         }),
     });
@@ -154,6 +173,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
+    test_step.dependOn(&run_compat_tests.step);
     test_step.dependOn(&run_e2e_tests.step);
 
     // Just like flags, top level steps are also listed in the `--help` menu.

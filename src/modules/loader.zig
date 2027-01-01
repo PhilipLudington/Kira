@@ -9,6 +9,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const ast = @import("../ast/root.zig");
 const parser_mod = @import("../parser/root.zig");
 const lexer_mod = @import("../lexer/root.zig");
@@ -94,10 +95,10 @@ pub const ModuleLoader = struct {
         return .{
             .allocator = allocator,
             .table = table,
-            .search_paths = .{},
-            .loading_modules = .{},
-            .loaded_modules = .{},
-            .errors = .{},
+            .search_paths = .empty,
+            .loading_modules = .empty,
+            .loaded_modules = .empty,
+            .errors = .empty,
             .config = null,
             .total_bytes_loaded = 0,
             .max_total_bytes = default_max_total_bytes,
@@ -111,10 +112,10 @@ pub const ModuleLoader = struct {
         return .{
             .allocator = allocator,
             .table = table,
-            .search_paths = .{},
-            .loading_modules = .{},
-            .loaded_modules = .{},
-            .errors = .{},
+            .search_paths = .empty,
+            .loading_modules = .empty,
+            .loaded_modules = .empty,
+            .errors = .empty,
             .config = cfg,
             .total_bytes_loaded = 0,
             .max_total_bytes = default_max_total_bytes,
@@ -220,7 +221,7 @@ pub const ModuleLoader = struct {
         };
 
         // Track searched paths for error reporting
-        var searched = std.ArrayListUnmanaged([]const u8){};
+        var searched = std.ArrayListUnmanaged([]const u8).empty;
         defer {
             for (searched.items) |p| {
                 self.allocator.free(p);
@@ -238,7 +239,7 @@ pub const ModuleLoader = struct {
 
                 // Check if it's a directory with its own kira.toml (a package)
                 const is_package = blk: {
-                    var dir = std.fs.cwd().openDir(root_path, .{}) catch break :blk false;
+                    var dir = compat.cwd().openDir(root_path, .{}) catch break :blk false;
                     defer dir.close();
                     // Try to load package config
                     const pkg_name = @constCast(cfg).loadPackage(self.allocator, root_path) catch break :blk false;
@@ -253,7 +254,7 @@ pub const ModuleLoader = struct {
                             searched.append(self.allocator, psc) catch {};
                         }
 
-                        if (std.fs.cwd().openFile(pkg_module_path, .{})) |f| {
+                        if (compat.cwd().openFile(pkg_module_path, .{})) |f| {
                             f.close();
                             file_path = pkg_module_path;
                         } else |_| {
@@ -273,7 +274,7 @@ pub const ModuleLoader = struct {
                     }
 
                     // Try to open the configured path (could be file or directory)
-                    if (std.fs.cwd().openFile(config_path, .{})) |f| {
+                    if (compat.cwd().openFile(config_path, .{})) |f| {
                         f.close();
                         file_path = config_path;
                     } else |_| {
@@ -287,7 +288,7 @@ pub const ModuleLoader = struct {
                                 searched.append(self.allocator, msc) catch {};
                             }
 
-                            if (std.fs.cwd().openFile(mp, .{})) |f| {
+                            if (compat.cwd().openFile(mp, .{})) |f| {
                                 f.close();
                                 file_path = mp;
                             } else |_| {
@@ -391,7 +392,7 @@ pub const ModuleLoader = struct {
             return error.InvalidPath;
         }
 
-        var result = std.ArrayListUnmanaged(u8){};
+        var result = std.ArrayListUnmanaged(u8).empty;
         errdefer result.deinit(self.allocator);
 
         for (module_path) |c| {
@@ -415,7 +416,7 @@ pub const ModuleLoader = struct {
             defer self.allocator.free(full_path);
 
             // Check if file exists
-            const file = std.fs.cwd().openFile(full_path, .{}) catch continue;
+            const file = compat.cwd().openFile(full_path, .{}) catch continue;
             file.close();
 
             // File exists, return a copy of the path
@@ -424,7 +425,7 @@ pub const ModuleLoader = struct {
 
         // Also try the relative path directly (for current directory)
         {
-            const file = std.fs.cwd().openFile(relative_path, .{}) catch return null;
+            const file = compat.cwd().openFile(relative_path, .{}) catch return null;
             file.close();
             return self.allocator.dupe(u8, relative_path) catch null;
         }
@@ -448,7 +449,7 @@ pub const ModuleLoader = struct {
             }
 
             // Check if file exists
-            if (std.fs.cwd().openFile(full_path, .{})) |file| {
+            if (compat.cwd().openFile(full_path, .{})) |file| {
                 file.close();
                 // File exists, return the path (already allocated)
                 return full_path;
@@ -466,7 +467,7 @@ pub const ModuleLoader = struct {
                         searched_paths.append(self.allocator, mpc) catch {};
                     }
 
-                    if (std.fs.cwd().openFile(mod_path, .{})) |file| {
+                    if (compat.cwd().openFile(mod_path, .{})) |file| {
                         file.close();
                         return mod_path;
                     } else |_| {
@@ -483,7 +484,7 @@ pub const ModuleLoader = struct {
                 searched_paths.append(self.allocator, rc) catch {};
             }
 
-            if (std.fs.cwd().openFile(relative_path, .{})) |file| {
+            if (compat.cwd().openFile(relative_path, .{})) |file| {
                 file.close();
                 return self.allocator.dupe(u8, relative_path) catch null;
             } else |_| {}
@@ -502,7 +503,7 @@ pub const ModuleLoader = struct {
     /// Load and resolve a file, returning the module scope ID and program
     fn loadAndResolveFile(self: *ModuleLoader, file_path: []const u8, expected_module: []const u8) LoadError!LoadResult {
         // Read the file
-        const file = std.fs.cwd().openFile(file_path, .{}) catch {
+        const file = compat.cwd().openFile(file_path, .{}) catch {
             try self.addLoadError(expected_module, "Cannot open file", file_path, null, null);
             return error.FileReadError;
         };
@@ -601,7 +602,7 @@ pub const ModuleLoader = struct {
             // Process imports from this module (recursively load dependencies)
             for (program.imports) |import_decl| {
                 // Build the full module path from import segments
-                var path_builder = std.ArrayListUnmanaged(u8){};
+                var path_builder = std.ArrayListUnmanaged(u8).empty;
                 defer path_builder.deinit(self.allocator);
                 for (import_decl.path, 0..) |segment, i| {
                     if (i > 0) path_builder.append(self.allocator, '.') catch continue;
@@ -645,7 +646,7 @@ pub const ModuleLoader = struct {
         // Convert generic params
         var generic_params: ?[]symbol_mod.Symbol.GenericParamInfo = null;
         if (func.generic_params) |params| {
-            var gp = std.ArrayListUnmanaged(symbol_mod.Symbol.GenericParamInfo){};
+            var gp = std.ArrayListUnmanaged(symbol_mod.Symbol.GenericParamInfo).empty;
             for (params) |p| {
                 try gp.append(self.allocator, .{
                     .name = p.name,
@@ -656,8 +657,8 @@ pub const ModuleLoader = struct {
         }
 
         // Collect parameter info
-        var param_types = std.ArrayListUnmanaged(*ast.Type){};
-        var param_names = std.ArrayListUnmanaged([]const u8){};
+        var param_types = std.ArrayListUnmanaged(*ast.Type).empty;
+        var param_names = std.ArrayListUnmanaged([]const u8).empty;
         for (func.parameters) |p| {
             try param_types.append(self.allocator, p.param_type);
             try param_names.append(self.allocator, p.name);
@@ -666,7 +667,7 @@ pub const ModuleLoader = struct {
         // Convert where clause constraints
         var where_clause: ?[]symbol_mod.Symbol.WhereConstraintInfo = null;
         if (func.where_clause) |wc| {
-            var constraints = std.ArrayListUnmanaged(symbol_mod.Symbol.WhereConstraintInfo){};
+            var constraints = std.ArrayListUnmanaged(symbol_mod.Symbol.WhereConstraintInfo).empty;
             for (wc) |constraint| {
                 try constraints.append(self.allocator, .{
                     .type_param = constraint.type_param,
@@ -703,7 +704,7 @@ pub const ModuleLoader = struct {
         // Convert generic params
         var generic_params: ?[]symbol_mod.Symbol.GenericParamInfo = null;
         if (type_decl.generic_params) |params| {
-            var gp = std.ArrayListUnmanaged(symbol_mod.Symbol.GenericParamInfo){};
+            var gp = std.ArrayListUnmanaged(symbol_mod.Symbol.GenericParamInfo).empty;
             for (params) |p| {
                 try gp.append(self.allocator, .{
                     .name = p.name,
@@ -716,12 +717,12 @@ pub const ModuleLoader = struct {
         // Convert type definition
         const def_kind: symbol_mod.Symbol.TypeDefKind = switch (type_decl.definition) {
             .sum_type => |s| blk: {
-                var variants = std.ArrayListUnmanaged(symbol_mod.Symbol.VariantInfo){};
+                var variants = std.ArrayListUnmanaged(symbol_mod.Symbol.VariantInfo).empty;
                 for (s.variants) |v| {
                     const fields: ?symbol_mod.Symbol.VariantFields = if (v.fields) |vf| switch (vf) {
                         .tuple_fields => |tf| .{ .tuple_fields = tf },
                         .record_fields => |rf| inner: {
-                            var record_fields = std.ArrayListUnmanaged(symbol_mod.Symbol.RecordFieldInfo){};
+                            var record_fields = std.ArrayListUnmanaged(symbol_mod.Symbol.RecordFieldInfo).empty;
                             for (rf) |f| {
                                 try record_fields.append(self.allocator, .{
                                     .name = f.name,
@@ -742,7 +743,7 @@ pub const ModuleLoader = struct {
                 break :blk .{ .sum_type = .{ .variants = try variants.toOwnedSlice(self.allocator) } };
             },
             .product_type => |p| blk: {
-                var fields = std.ArrayListUnmanaged(symbol_mod.Symbol.RecordFieldInfo){};
+                var fields = std.ArrayListUnmanaged(symbol_mod.Symbol.RecordFieldInfo).empty;
                 for (p.fields) |f| {
                     try fields.append(self.allocator, .{
                         .name = f.name,

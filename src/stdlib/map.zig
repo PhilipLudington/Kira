@@ -23,7 +23,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.map module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     try fields.put(allocator, "new", root.makeBuiltin("new", &mapNew));
@@ -55,9 +55,9 @@ fn mapNew(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     if (args.len != 0) return error.ArityMismatch;
 
     // Create empty data record
-    const data_fields = std.StringArrayHashMapUnmanaged(Value){};
+    const data_fields = std.StringArrayHashMapUnmanaged(Value).empty;
 
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_data", Value{
         .record = .{
             .type_name = null,
@@ -109,7 +109,7 @@ fn mapPut(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     };
 
     // Clone the data map and add/update the entry
-    var new_data = std.StringArrayHashMapUnmanaged(Value){};
+    var new_data = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer new_data.deinit(ctx.allocator);
 
     // Copy existing entries
@@ -122,7 +122,7 @@ fn mapPut(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     new_data.put(ctx.allocator, key, args[2]) catch return error.OutOfMemory;
 
     // Create new map with updated data
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_data", Value{
         .record = .{
             .type_name = null,
@@ -190,7 +190,7 @@ fn mapRemove(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     };
 
     // Clone the data map without the removed key
-    var new_data = std.StringArrayHashMapUnmanaged(Value){};
+    var new_data = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer new_data.deinit(ctx.allocator);
 
     var iter = data.iterator();
@@ -201,7 +201,7 @@ fn mapRemove(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     }
 
     // Create new map with updated data
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     fields.put(ctx.allocator, "_data", Value{
         .record = .{
             .type_name = null,
@@ -226,7 +226,7 @@ fn mapKeys(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     var data = getData(args[0]) orelse return error.TypeMismatch;
 
     // Collect keys into an array
-    var keys_list = std.ArrayListUnmanaged(Value){};
+    var keys_list = std.ArrayListUnmanaged(Value).empty;
     defer keys_list.deinit(ctx.allocator);
 
     var iter = data.iterator();
@@ -246,7 +246,7 @@ fn mapValues(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     var data = getData(args[0]) orelse return error.TypeMismatch;
 
     // Collect values into an array
-    var values_list = std.ArrayListUnmanaged(Value){};
+    var values_list = std.ArrayListUnmanaged(Value).empty;
     defer values_list.deinit(ctx.allocator);
 
     var iter = data.iterator();
@@ -266,7 +266,7 @@ fn mapEntries(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     var data = getData(args[0]) orelse return error.TypeMismatch;
 
     // Collect entries into an array of tuples
-    var entries_list = std.ArrayListUnmanaged(Value){};
+    var entries_list = std.ArrayListUnmanaged(Value).empty;
     defer entries_list.deinit(ctx.allocator);
 
     var iter = data.iterator();

@@ -1,5 +1,6 @@
 const std = @import("std");
 const Kira = @import("Kira");
+const compat = @import("compat");
 const Allocator = std.mem.Allocator;
 
 const version = "0.12.0";
@@ -49,13 +50,31 @@ const Args = struct {
     emit_manifest: bool,
 };
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+fn doNothingOnSignal(_: std.posix.SIG) callconv(.c) void {}
+
+/// Makes a write to a closed pipe return an error instead of killing the
+/// process. A handler, not `SIG.IGN`: child processes would inherit that.
+fn ignoreSigpipe() void {
+    const action: std.posix.Sigaction = .{
+        .handler = .{ .handler = doNothingOnSignal },
+        .mask = std.posix.sigemptyset(),
+        .flags = 0,
+    };
+    std.posix.sigaction(.PIPE, &action, null);
+}
+
+pub fn main(minimal: std.process.Init.Minimal) !void {
+    ignoreSigpipe();
+
+    var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    const args = parseArgs() catch |err| {
-        const stderr = std.fs.File.stderr();
+    const raw_args = try compat.argsAllocFromMinimal(minimal, allocator);
+    defer compat.argsFree(allocator, raw_args);
+
+    const args = parseArgs(raw_args) catch |err| {
+        const stderr = compat.File.stderr();
         var buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "Error: {}\n", .{err}) catch "Error parsing arguments\n";
         stderr.writeAll(msg) catch {};
@@ -65,7 +84,7 @@ pub fn main() !void {
     };
 
     // Determine if color output should be used
-    const use_color = !args.no_color and Kira.diagnostic.isTTY(std.fs.File.stderr());
+    const use_color = !args.no_color and Kira.diagnostic.isTTY(compat.File.stderr());
 
     switch (args.mode) {
         .help => printHelp(),
@@ -77,7 +96,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'run' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira run <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -90,7 +109,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'check' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira check <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -103,7 +122,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'fmt' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira fmt [--check] <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -116,7 +135,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'build' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira build [--lib] [--emit-header] [--manifest] [--output <path>] <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -149,7 +168,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'test' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira test [--coverage] [--coverage-json] <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -162,7 +181,7 @@ pub fn main() !void {
                     std.process.exit(1);
                 };
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Error: 'bench' command requires a file path\n") catch {};
                 stderr.writeAll("Usage: kira bench [--json] [--iterations N] <file.ki>\n") catch {};
                 std.process.exit(1);
@@ -172,7 +191,7 @@ pub fn main() !void {
 }
 
 fn reportError(err: anyerror) void {
-    const stderr = std.fs.File.stderr();
+    const stderr = compat.File.stderr();
     var buf: [512]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, "Error: {}\n", .{err}) catch "Error occurred\n";
     stderr.writeAll(msg) catch {};
@@ -200,8 +219,8 @@ fn loadProjectConfig(allocator: Allocator, project_config: *Kira.ProjectConfig, 
 var user_args_buffer: [256][]const u8 = undefined;
 var user_args_count: usize = 0;
 
-fn parseArgs() !Args {
-    var args_iter = std.process.args();
+fn parseArgs(raw_args: [][:0]u8) !Args {
+    var args_iter = compat.argsIter(raw_args);
     _ = args_iter.skip(); // Skip program name
 
     var result = Args{
@@ -233,7 +252,7 @@ fn parseArgs() !Args {
                 user_args_buffer[user_args_count] = arg;
                 user_args_count += 1;
             } else {
-                const stderr = std.fs.File.stderr();
+                const stderr = compat.File.stderr();
                 stderr.writeAll("Warning: too many arguments, excess arguments ignored\n") catch {};
             }
             continue;
@@ -339,7 +358,7 @@ fn parseArgs() !Args {
                 } else if (std.mem.eql(u8, bench_arg, "--iterations") or std.mem.eql(u8, bench_arg, "-n")) {
                     if (args_iter.next()) |n_str| {
                         result.bench_iterations = std.fmt.parseInt(u32, n_str, 10) catch {
-                            const err_stderr = std.fs.File.stderr();
+                            const err_stderr = compat.File.stderr();
                             err_stderr.writeAll("Error: --iterations requires a positive integer\n") catch {};
                             return error.InvalidArgument;
                         };
@@ -375,7 +394,7 @@ fn parseArgs() !Args {
 }
 
 fn printHelp() void {
-    const stdout = std.fs.File.stdout();
+    const stdout = compat.File.stdout();
     stdout.writeAll(
         \\Kira Programming Language v
     ++ version ++
@@ -441,7 +460,7 @@ fn printHelp() void {
 }
 
 fn printVersion() void {
-    const stdout = std.fs.File.stdout();
+    const stdout = compat.File.stdout();
     stdout.writeAll("Kira Programming Language v" ++ version ++ "\n") catch {};
 }
 
@@ -473,21 +492,21 @@ fn classifyDocPath(path: []const u8) !DocPathKind {
         return .project_file;
     }
 
-    if (std.fs.cwd().openDir(path, .{})) |opened_dir| {
+    if (compat.cwd().openDir(path, .{})) |opened_dir| {
         var dir = opened_dir;
         dir.close();
         return .directory;
     } else |_| {}
 
-    _ = std.fs.cwd().statFile(path) catch return error.FileNotFound;
+    _ = compat.cwd().statFile(path) catch return error.FileNotFound;
 
     return error.UnsupportedFileType;
 }
 
 /// Generate Markdown documentation for a Kira source file.
 fn docFile(allocator: Allocator, path: []const u8, output_path: ?[]const u8) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     // Read the file
     const source = loadFileContent(allocator, stderr, path) orelse return error.ReadError;
@@ -509,7 +528,7 @@ fn docFile(allocator: Allocator, path: []const u8, output_path: ?[]const u8) !vo
 
     if (output_path) |out| {
         // Write to file
-        const file = std.fs.cwd().createFile(out, .{}) catch {
+        const file = compat.cwd().createFile(out, .{}) catch {
             stderr.writeAll("Error: could not create output file\n") catch {};
             return error.WriteError;
         };
@@ -529,8 +548,8 @@ fn docFile(allocator: Allocator, path: []const u8, output_path: ?[]const u8) !vo
 }
 
 fn docProject(allocator: Allocator, path: []const u8, output_path: ?[]const u8) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     var project_config = Kira.ProjectConfig.init();
     defer project_config.deinit(allocator);
@@ -555,7 +574,7 @@ fn docProject(allocator: Allocator, path: []const u8, output_path: ?[]const u8) 
         return error.WriteError;
     };
 
-    var modules = std.ArrayListUnmanaged(Kira.doc_gen.ModuleDoc){};
+    var modules = std.ArrayListUnmanaged(Kira.doc_gen.ModuleDoc).empty;
     defer {
         for (modules.items) |*module_doc| {
             module_doc.deinit(allocator);
@@ -563,7 +582,7 @@ fn docProject(allocator: Allocator, path: []const u8, output_path: ?[]const u8) 
         modules.deinit(allocator);
     }
 
-    var module_names = std.ArrayListUnmanaged([]const u8){};
+    var module_names = std.ArrayListUnmanaged([]const u8).empty;
     defer module_names.deinit(allocator);
 
     var config_iter = project_config.modules.iterator();
@@ -622,7 +641,7 @@ fn docProject(allocator: Allocator, path: []const u8, output_path: ?[]const u8) 
         .package_name = if (project_config.package_name) |name| try allocator.dupe(u8, name) else null,
         .modules = try modules.toOwnedSlice(allocator),
     };
-    modules = .{};
+    modules = .empty;
     defer project_docs.deinit(allocator);
 
     const index_markdown = Kira.doc_gen.renderProjectIndexMarkdown(allocator, project_docs) catch {
@@ -655,23 +674,22 @@ fn docProject(allocator: Allocator, path: []const u8, output_path: ?[]const u8) 
 }
 
 fn writeFileContents(path: []const u8, contents: []const u8) !void {
-    const file = if (std.fs.path.isAbsolute(path))
-        std.fs.createFileAbsolute(path, .{}) catch return error.WriteError
-    else
-        std.fs.cwd().createFile(path, .{}) catch return error.WriteError;
+    // compat.cwd() uses AT_FDCWD which ignores dirfd for absolute paths, so
+    // a single code path handles both absolute and relative inputs.
+    const file = compat.cwd().createFile(path, .{}) catch return error.WriteError;
     defer file.close();
     file.writeAll(contents) catch return error.WriteError;
 }
 
 fn makePathAny(path: []const u8) !void {
-    try std.fs.cwd().makePath(path);
+    try compat.cwd().makePath(path);
 }
 
 /// Initialize a new Kira project in the current directory.
 fn initProject(allocator: Allocator, custom_name: ?[]const u8) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
-    const cwd = std.fs.cwd();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
+    const cwd = compat.cwd();
 
     // Determine project name: --name flag, or current directory name
     const project_name_owned = custom_name == null;
@@ -708,7 +726,7 @@ const InitError = error{
     OutOfMemory,
 };
 
-fn initProjectFiles(allocator: Allocator, stdout: std.fs.File, stderr: std.fs.File, cwd: std.fs.Dir, project_name: []const u8) InitError!void {
+fn initProjectFiles(allocator: Allocator, stdout: compat.File, stderr: compat.File, cwd: compat.Dir, project_name: []const u8) InitError!void {
     _ = stderr;
 
     // Create kira.toml
@@ -787,7 +805,7 @@ fn initProjectFiles(allocator: Allocator, stdout: std.fs.File, stderr: std.fs.Fi
     writeInitSummary(stdout, project_name, true);
 }
 
-fn writeInitSummary(stdout: std.fs.File, project_name: []const u8, created_main: bool) void {
+fn writeInitSummary(stdout: compat.File, project_name: []const u8, created_main: bool) void {
     var buf: [512]u8 = undefined;
     const msg = std.fmt.bufPrint(&buf, "Created new Kira project '{s}'\n", .{project_name}) catch return;
     stdout.writeAll(msg) catch {};
@@ -801,8 +819,8 @@ fn writeInitSummary(stdout: std.fs.File, project_name: []const u8, created_main:
 
 /// Run a Kira source file
 fn runFile(allocator: Allocator, path: []const u8, silent: bool, user_args: []const []const u8, use_color: bool) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     // Read the file
     const source = loadFileContent(allocator, stderr, path) orelse return error.ReadError;
@@ -924,7 +942,7 @@ fn runFile(allocator: Allocator, path: []const u8, silent: bool, user_args: []co
     const arena_alloc2 = interp.arenaAlloc();
 
     // Map from module key to its per-module environment
-    var module_envs = std.StringHashMapUnmanaged(*Environment){};
+    var module_envs = std.StringHashMapUnmanaged(*Environment).empty;
 
     // Pass 1: Create per-module environments, register declarations and exports.
     // All modules must have exports registered before processing any imports.
@@ -966,7 +984,7 @@ fn runFile(allocator: Allocator, path: []const u8, silent: bool, user_args: []co
                 };
 
                 // Register the module namespace with its proper path
-                var path_segments = std.ArrayListUnmanaged([]const u8){};
+                var path_segments = std.ArrayListUnmanaged([]const u8).empty;
                 defer path_segments.deinit(allocator);
 
                 var path_iter = std.mem.splitScalar(u8, module_key, '.');
@@ -1043,8 +1061,8 @@ fn runFile(allocator: Allocator, path: []const u8, silent: bool, user_args: []co
 
 /// Check (type-check) a file without running it
 fn checkFile(allocator: Allocator, path: []const u8, use_color: bool) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     const source = loadFileContent(allocator, stderr, path) orelse return error.ReadError;
     defer allocator.free(source);
@@ -1152,10 +1170,10 @@ fn checkFile(allocator: Allocator, path: []const u8, use_color: bool) !void {
 
 /// Build a Kira source file to C (and optionally .h/.kl for library mode).
 fn buildFile(allocator: Allocator, path: []const u8, output_path: ?[]const u8, use_color: bool, lib_mode: bool, emit_header: bool, emit_manifest: bool) !void {
-    return buildFileWithIO(allocator, path, output_path, use_color, lib_mode, emit_header, emit_manifest, std.fs.File.stdout(), std.fs.File.stderr());
+    return buildFileWithIO(allocator, path, output_path, use_color, lib_mode, emit_header, emit_manifest, compat.File.stdout(), compat.File.stderr());
 }
 
-fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const u8, use_color: bool, lib_mode: bool, emit_header: bool, emit_manifest: bool, stdout: std.fs.File, stderr: std.fs.File) !void {
+fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const u8, use_color: bool, lib_mode: bool, emit_header: bool, emit_manifest: bool, stdout: compat.File, stderr: compat.File) !void {
     // Warn about conflicting flags
     if (emit_header and emit_manifest) {
         stderr.writeAll("warning: --emit-header and --manifest are mutually exclusive; using --emit-header\n") catch {};
@@ -1249,7 +1267,7 @@ fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const
     defer lowerer.deinit();
 
     // Collect loaded modules for cross-module lowering
-    var module_infos = std.ArrayListUnmanaged(Kira.IRLowerer.ModuleInfo){};
+    var module_infos = std.ArrayListUnmanaged(Kira.IRLowerer.ModuleInfo).empty;
     defer module_infos.deinit(allocator);
     {
         var loaded_iter = loader.loadedModulesIterator();
@@ -1357,7 +1375,7 @@ fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const
         break :blk c_name;
     };
 
-    const c_file = std.fs.cwd().createFile(c_path, .{}) catch {
+    const c_file = compat.cwd().createFile(c_path, .{}) catch {
         stderr.writeAll("error: could not create output file\n") catch {};
         return error.WriteError;
     };
@@ -1374,14 +1392,14 @@ fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const
         const wrappers = Kira.interop.klar.generateLibraryWrappers(allocator, &ir_module) catch {
             stderr.writeAll("error: could not generate library wrappers\n") catch {};
             // Delete partial .c file
-            std.fs.cwd().deleteFile(c_path) catch {};
+            compat.cwd().deleteFile(c_path) catch {};
             return error.CompileError;
         };
         defer allocator.free(wrappers);
         c_file.writeAll(wrappers) catch {
             stderr.writeAll("error: could not write library wrappers\n") catch {};
             // Delete partial .c file
-            std.fs.cwd().deleteFile(c_path) catch {};
+            compat.cwd().deleteFile(c_path) catch {};
             return error.WriteError;
         };
     }
@@ -1401,8 +1419,8 @@ fn buildFileWithIO(allocator: Allocator, path: []const u8, output_path: ?[]const
 
 fn writeHeaderFile(
     allocator: Allocator,
-    stderr: std.fs.File,
-    stdout: std.fs.File,
+    stderr: compat.File,
+    stdout: compat.File,
     ir_module: *const Kira.ir.Module,
     module_name: []const u8,
     base_path: []const u8,
@@ -1416,7 +1434,7 @@ fn writeHeaderFile(
 
     const h_path = std.fmt.bufPrint(path_buf, "{s}.h", .{base_path}) catch "output.h";
 
-    const h_file = std.fs.cwd().createFile(h_path, .{}) catch {
+    const h_file = compat.cwd().createFile(h_path, .{}) catch {
         stderr.writeAll("error: could not create header file\n") catch {};
         return error.WriteError;
     };
@@ -1434,8 +1452,8 @@ fn writeHeaderFile(
 
 fn writeKlarFile(
     allocator: Allocator,
-    stderr: std.fs.File,
-    stdout: std.fs.File,
+    stderr: compat.File,
+    stdout: compat.File,
     ir_module: *const Kira.ir.Module,
     base_path: []const u8,
     path_buf: *[512]u8,
@@ -1448,7 +1466,7 @@ fn writeKlarFile(
 
     const kl_path = std.fmt.bufPrint(path_buf, "{s}.kl", .{base_path}) catch "output.kl";
 
-    const kl_file = std.fs.cwd().createFile(kl_path, .{}) catch {
+    const kl_file = compat.cwd().createFile(kl_path, .{}) catch {
         stderr.writeAll("error: could not create Klar file\n") catch {};
         return error.WriteError;
     };
@@ -1466,8 +1484,8 @@ fn writeKlarFile(
 
 fn writeManifestFile(
     allocator: Allocator,
-    stderr: std.fs.File,
-    stdout: std.fs.File,
+    stderr: compat.File,
+    stdout: compat.File,
     ir_module: *const Kira.ir.Module,
     module_name: []const u8,
     base_path: []const u8,
@@ -1481,7 +1499,7 @@ fn writeManifestFile(
 
     const json_path = std.fmt.bufPrint(path_buf, "{s}.json", .{base_path}) catch "output.json";
 
-    const json_file = std.fs.cwd().createFile(json_path, .{}) catch {
+    const json_file = compat.cwd().createFile(json_path, .{}) catch {
         stderr.writeAll("error: could not create manifest file\n") catch {};
         return error.WriteError;
     };
@@ -1499,8 +1517,8 @@ fn writeManifestFile(
 
 /// Run tests in a Kira source file
 fn testFile(allocator: Allocator, path: []const u8, user_args: []const []const u8, use_color: bool, enable_coverage: bool, coverage_json: bool) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     const source = loadFileContent(allocator, stderr, path) orelse return error.ReadError;
     defer allocator.free(source);
@@ -1603,7 +1621,7 @@ fn testFile(allocator: Allocator, path: []const u8, user_args: []const []const u
     const TestEnv = Kira.interpreter_mod.Environment;
     const test_arena = interp.arenaAlloc();
 
-    var test_module_envs = std.StringHashMapUnmanaged(*TestEnv){};
+    var test_module_envs = std.StringHashMapUnmanaged(*TestEnv).empty;
 
     // Pass 1: Create per-module environments and register declarations + exports
     {
@@ -1624,7 +1642,7 @@ fn testFile(allocator: Allocator, path: []const u8, user_args: []const []const u
 
                 interp.registerModuleExports(module_key, mod_program.declarations, module_env) catch {};
 
-                var path_segments = std.ArrayListUnmanaged([]const u8){};
+                var path_segments = std.ArrayListUnmanaged([]const u8).empty;
                 defer path_segments.deinit(allocator);
                 var path_iter = std.mem.splitScalar(u8, entry.key_ptr.*, '.');
                 while (path_iter.next()) |segment| {
@@ -1730,10 +1748,10 @@ fn testFile(allocator: Allocator, path: []const u8, user_args: []const []const u
     }
 }
 
-fn emitCoverageReport(tracker: *const Kira.CoverageTracker, file: std.fs.File, json: bool) void {
+fn emitCoverageReport(tracker: *const Kira.CoverageTracker, file: compat.File, json: bool) void {
     if (json) {
         tracker.emitJson(file) catch |err| {
-            const stderr = std.fs.File.stderr();
+            const stderr = compat.File.stderr();
             var buf: [256]u8 = undefined;
             const msg = std.fmt.bufPrint(&buf, "Warning: coverage JSON output error: {}\n", .{err}) catch "Warning: coverage output error\n";
             stderr.writeAll(msg) catch {};
@@ -1747,10 +1765,10 @@ fn emitCoverageReport(tracker: *const Kira.CoverageTracker, file: std.fs.File, j
 /// Run benchmarks from a file or directory.
 /// If path is a directory, discover .ki files under bench/ subdirectory.
 fn benchPath(allocator: Allocator, path: []const u8, json_output: bool, requested_iterations: u32, use_color: bool) !void {
-    const stderr = std.fs.File.stderr();
+    const stderr = compat.File.stderr();
 
     // Check if path is a directory
-    const stat = std.fs.cwd().statFile(path) catch {
+    const stat = compat.cwd().statFile(path) catch {
         // Not a stat-able path — try as file directly
         return benchFile(allocator, path, json_output, requested_iterations, use_color);
     };
@@ -1764,7 +1782,7 @@ fn benchPath(allocator: Allocator, path: []const u8, json_output: bool, requeste
     const bench_dir = std.fmt.bufPrint(&bench_dir_buf, "{s}/bench", .{path}) catch
         return error.PathTooLong;
 
-    var dir = std.fs.cwd().openDir(bench_dir, .{ .iterate = true }) catch {
+    var dir = compat.cwd().openDir(bench_dir, .{ .iterate = true }) catch {
         var err_buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&err_buf, "No bench/ directory found under '{s}'\n", .{path}) catch "No bench/ directory found\n";
         stderr.writeAll(msg) catch {};
@@ -1774,6 +1792,7 @@ fn benchPath(allocator: Allocator, path: []const u8, json_output: bool, requeste
 
     var file_count: u32 = 0;
     var iter = dir.iterate();
+    defer iter.deinit();
     while (iter.next() catch |err| {
         var err_buf2: [256]u8 = undefined;
         const err_msg = std.fmt.bufPrint(&err_buf2, "Error reading bench/ directory: {}\n", .{err}) catch "Error reading bench/ directory\n";
@@ -1803,8 +1822,8 @@ fn benchPath(allocator: Allocator, path: []const u8, json_output: bool, requeste
 
 /// Run benchmarks in a Kira source file
 fn benchFile(allocator: Allocator, path: []const u8, json_output: bool, requested_iterations: u32, use_color: bool) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     const source = loadFileContent(allocator, stderr, path) orelse return error.ReadError;
     defer allocator.free(source);
@@ -1887,7 +1906,7 @@ fn benchFile(allocator: Allocator, path: []const u8, json_output: bool, requeste
     const BenchEnv = Kira.interpreter_mod.Environment;
     const bench_arena = interp.arenaAlloc();
 
-    var bench_module_envs = std.StringHashMapUnmanaged(*BenchEnv){};
+    var bench_module_envs = std.StringHashMapUnmanaged(*BenchEnv).empty;
 
     // Pass 1: Create per-module environments and register declarations + exports
     {
@@ -1908,7 +1927,7 @@ fn benchFile(allocator: Allocator, path: []const u8, json_output: bool, requeste
 
                 interp.registerModuleExports(module_key, mod_program.declarations, module_env) catch {};
 
-                var path_segments = std.ArrayListUnmanaged([]const u8){};
+                var path_segments = std.ArrayListUnmanaged([]const u8).empty;
                 defer path_segments.deinit(allocator);
                 var path_iter = std.mem.splitScalar(u8, entry.key_ptr.*, '.');
                 while (path_iter.next()) |segment| {
@@ -1997,7 +2016,7 @@ fn benchFile(allocator: Allocator, path: []const u8, json_output: bool, requeste
             var max_ns: u64 = 0;
 
             for (0..iterations) |_| {
-                var timer = std.time.Timer.start() catch {
+                var timer = compat.Timer.start() catch {
                     bench_failed = true;
                     break;
                 };
@@ -2088,7 +2107,7 @@ fn benchFile(allocator: Allocator, path: []const u8, json_output: bool, requeste
 fn calibrateIterations(interp: *Kira.Interpreter, body: []const Kira.Statement) u32 {
     var samples: [3]u64 = undefined;
     for (&samples) |*sample| {
-        var timer = std.time.Timer.start() catch return 100;
+        var timer = compat.Timer.start() catch return 100;
         for (body) |*stmt| {
             _ = interp.evalStatement(stmt, &interp.global_env) catch return 100;
         }
@@ -2189,8 +2208,8 @@ fn escapeJsonString(input: []const u8, buf: *[512]u8) []const u8 {
 
 /// Start LSP server
 fn runLsp(allocator: Allocator) !void {
-    var stdin = std.fs.File.stdin();
-    var stdout = std.fs.File.stdout();
+    var stdin = compat.File.stdin();
+    var stdout = compat.File.stdout();
 
     var server = Kira.lsp.Server.fromFiles(allocator, &stdin, &stdout);
     defer server.deinit();
@@ -2201,8 +2220,8 @@ fn runLsp(allocator: Allocator) !void {
 /// Interactive REPL
 /// Format a Kira source file
 fn fmtFile(allocator: Allocator, path: []const u8, check_only: bool) !void {
-    const stdout = std.fs.File.stdout();
-    const stderr = std.fs.File.stderr();
+    const stdout = compat.File.stdout();
+    const stderr = compat.File.stderr();
 
     const source = loadFileContent(allocator, stderr, path) orelse return error.FileNotFound;
     defer allocator.free(source);
@@ -2227,7 +2246,7 @@ fn fmtFile(allocator: Allocator, path: []const u8, check_only: bool) !void {
         stdout.writeAll(msg) catch {};
     } else {
         // Write formatted output back to file
-        const file = std.fs.cwd().createFile(path, .{}) catch |err| {
+        const file = compat.cwd().createFile(path, .{}) catch |err| {
             var buf: [256]u8 = undefined;
             const msg = std.fmt.bufPrint(&buf, "Error writing '{s}': {}\n", .{ path, err }) catch "Write error\n";
             stderr.writeAll(msg) catch {};
@@ -2243,8 +2262,8 @@ fn fmtFile(allocator: Allocator, path: []const u8, check_only: bool) !void {
 }
 
 fn runRepl(allocator: Allocator) !void {
-    const stdout = std.fs.File.stdout();
-    const stdin = std.fs.File.stdin();
+    const stdout = compat.File.stdout();
+    const stdin = compat.File.stdin();
 
     try stdout.writeAll("Kira Programming Language v" ++ version ++ "\n");
     try stdout.writeAll("Type :help for help, :quit to exit\n\n");
@@ -2267,7 +2286,7 @@ fn runRepl(allocator: Allocator) !void {
 
     var show_tokens = false;
     var line_buf: [8192]u8 = undefined;
-    var history = std.ArrayListUnmanaged([]const u8){};
+    var history = std.ArrayListUnmanaged([]const u8).empty;
     defer {
         saveHistory(allocator, history.items);
         for (history.items) |h| {
@@ -2280,7 +2299,7 @@ fn runRepl(allocator: Allocator) !void {
     loadHistory(allocator, &history);
 
     // Buffer for multiline input
-    var multiline_buf = std.ArrayListUnmanaged(u8){};
+    var multiline_buf = std.ArrayListUnmanaged(u8).empty;
     defer multiline_buf.deinit(allocator);
 
     while (true) {
@@ -2327,7 +2346,7 @@ fn runRepl(allocator: Allocator) !void {
 
         // Tab completion: if input contains a tab character, show completions
         if (std.mem.indexOfScalar(u8, trimmed, '\t') != null) {
-            const prefix = std.mem.trimRight(u8, trimmed, "\t ");
+            const prefix = std.mem.trimEnd(u8, trimmed, "\t ");
             try showCompletions(allocator, prefix, &table, stdout);
             continue;
         }
@@ -2497,7 +2516,7 @@ fn showCompletions(
 
 /// History file path
 fn getHistoryPath(allocator: Allocator, buf: *[4096]u8) ?[]const u8 {
-    const home = std.process.getEnvVarOwned(allocator, "HOME") catch return null;
+    const home = compat.getEnvVarOwned(allocator, "HOME") catch return null;
     defer allocator.free(home);
     const path = std.fmt.bufPrint(buf, "{s}/.kira_history", .{home}) catch return null;
     return path;
@@ -2508,7 +2527,7 @@ fn loadHistory(allocator: Allocator, history: *std.ArrayListUnmanaged([]const u8
     var path_buf: [4096]u8 = undefined;
     const path = getHistoryPath(allocator, &path_buf) orelse return;
 
-    const file = std.fs.cwd().openFile(path, .{}) catch return;
+    const file = compat.cwd().openFile(path, .{}) catch return;
     defer file.close();
 
     const content = file.readToEndAlloc(allocator, 1024 * 1024) catch return;
@@ -2530,7 +2549,7 @@ fn saveHistory(allocator: Allocator, history: []const []const u8) void {
     var path_buf: [4096]u8 = undefined;
     const path = getHistoryPath(allocator, &path_buf) orelse return;
 
-    const file = std.fs.cwd().createFile(path, .{}) catch return;
+    const file = compat.cwd().createFile(path, .{}) catch return;
     defer file.close();
 
     // Save last 1000 entries
@@ -2541,7 +2560,7 @@ fn saveHistory(allocator: Allocator, history: []const []const u8) void {
     }
 }
 
-fn readLine(stdin: std.fs.File, buf: []u8) ![]const u8 {
+fn readLine(stdin: compat.File, buf: []u8) ![]const u8 {
     var len: usize = 0;
     while (len < buf.len) {
         var byte: [1]u8 = undefined;
@@ -2694,7 +2713,7 @@ fn wrapInput(allocator: Allocator, input: []const u8) ![]const u8 {
     }
 
     // Wrap expression in effect main to handle IO
-    var result = std.ArrayListUnmanaged(u8){};
+    var result = std.ArrayListUnmanaged(u8).empty;
     errdefer result.deinit(allocator);
 
     try result.appendSlice(allocator, "effect fn main() -> void { std.io.println(std.string.to_string(");
@@ -2805,7 +2824,7 @@ fn loadFile(
     env: *Kira.Environment,
     writer: anytype,
 ) !void {
-    const file = std.fs.cwd().openFile(path, .{}) catch |err| {
+    const file = compat.cwd().openFile(path, .{}) catch |err| {
         var buf: [256]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "Cannot open file '{s}': {}\n", .{ path, err }) catch "Cannot open file\n";
         try writer.writeAll(msg);
@@ -2967,10 +2986,40 @@ fn formatValueWriter(val: Kira.Value, writer: anytype, depth: usize) !void {
     }
 }
 
+/// Simple fixed-buffer writer replacement for removed std.io.fixedBufferStream.
+const FixedBufferWriter = struct {
+    buf: []u8,
+    pos: usize = 0,
+
+    pub const Error = error{NoSpaceLeft};
+
+    pub fn writeAll(self: *FixedBufferWriter, bytes: []const u8) Error!void {
+        if (self.pos + bytes.len > self.buf.len) return error.NoSpaceLeft;
+        @memcpy(self.buf[self.pos..][0..bytes.len], bytes);
+        self.pos += bytes.len;
+    }
+
+    pub fn writeByte(self: *FixedBufferWriter, byte: u8) Error!void {
+        if (self.pos >= self.buf.len) return error.NoSpaceLeft;
+        self.buf[self.pos] = byte;
+        self.pos += 1;
+    }
+
+    pub fn print(self: *FixedBufferWriter, comptime fmt: []const u8, args: anytype) Error!void {
+        const remaining = self.buf[self.pos..];
+        const s = std.fmt.bufPrint(remaining, fmt, args) catch return error.NoSpaceLeft;
+        self.pos += s.len;
+    }
+
+    pub fn getWritten(self: *const FixedBufferWriter) []const u8 {
+        return self.buf[0..self.pos];
+    }
+};
+
 /// Format a runtime value to a buffer (wrapper for backward compatibility)
 fn formatValue(val: Kira.Value, buf: []u8) []const u8 {
-    var stream = std.io.fixedBufferStream(buf);
-    formatValueWriter(val, stream.writer(), 0) catch {
+    var stream = FixedBufferWriter{ .buf = buf };
+    formatValueWriter(val, &stream, 0) catch {
         return "<value>";
     };
     return stream.getWritten();
@@ -3063,8 +3112,8 @@ fn formatModuleError(writer: anytype, err_info: Kira.ModuleLoader.LoadErrorInfo,
 }
 
 /// Load file content, reporting errors to stderr. Returns null on failure.
-fn loadFileContent(allocator: Allocator, stderr: std.fs.File, path: []const u8) ?[]const u8 {
-    const file = std.fs.cwd().openFile(path, .{}) catch {
+fn loadFileContent(allocator: Allocator, stderr: compat.File, path: []const u8) ?[]const u8 {
+    const file = compat.cwd().openFile(path, .{}) catch {
         var buf: [512]u8 = undefined;
         const msg = std.fmt.bufPrint(&buf, "Error: Cannot open file '{s}'\n", .{path}) catch "Error opening file\n";
         stderr.writeAll(msg) catch {};
@@ -3162,7 +3211,8 @@ test "Kira tokenize works" {
 
 test "parse args help" {
     // This is just a smoke test since we can't easily mock args
-    _ = parseArgs() catch Args{
+    const empty_args: [][:0]u8 = @constCast(&[_][:0]u8{});
+    _ = parseArgs(empty_args) catch Args{
         .mode = .repl,
         .file_path = null,
         .show_tokens = false,
@@ -3222,8 +3272,9 @@ test "runFile supports cross-file aliased imports end-to-end" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "a.ki",
         .data =
         \\module a
@@ -3240,7 +3291,7 @@ test "runFile supports cross-file aliased imports end-to-end" {
         ,
     });
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "main.ki",
         .data =
         \\module main
@@ -3256,7 +3307,7 @@ test "runFile supports cross-file aliased imports end-to-end" {
         ,
     });
 
-    const main_path = try tmp.dir.realpathAlloc(allocator, "main.ki");
+    const main_path = try tmp_cdir.realpathAlloc(allocator, "main.ki");
     defer allocator.free(main_path);
 
     try runFile(allocator, main_path, true, &[_][]const u8{}, false);
@@ -3267,8 +3318,9 @@ test "buildFile --lib produces .c, .h, and .kl files" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "mylib.ki",
         .data =
         \\module mylib
@@ -3279,20 +3331,20 @@ test "buildFile --lib produces .c, .h, and .kl files" {
         ,
     });
 
-    const lib_path = try tmp.dir.realpathAlloc(allocator, "mylib.ki");
+    const lib_path = try tmp_cdir.realpathAlloc(allocator, "mylib.ki");
     defer allocator.free(lib_path);
 
     // Use /dev/null for stdout to avoid interfering with zig build test's --listen=- protocol
-    const dev_null = try std.fs.cwd().openFile("/dev/null", .{ .mode = .write_only });
+    const dev_null = try compat.cwd().openFile("/dev/null", .{ .mode = .write_only });
     defer dev_null.close();
-    try buildFileWithIO(allocator, lib_path, null, false, true, false, false, dev_null, std.fs.File.stderr());
+    try buildFileWithIO(allocator, lib_path, null, false, true, false, false, dev_null, compat.File.stderr());
 
     // Verify .c file exists
-    const c_file = try tmp.dir.openFile("mylib.c", .{});
+    const c_file = try tmp_cdir.openFile("mylib.c", .{});
     c_file.close();
 
     // Verify .h file exists and has correct content
-    const h_file = try tmp.dir.openFile("mylib.h", .{});
+    const h_file = try tmp_cdir.openFile("mylib.h", .{});
     defer h_file.close();
     const h_content = try h_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(h_content);
@@ -3301,7 +3353,7 @@ test "buildFile --lib produces .c, .h, and .kl files" {
     try std.testing.expect(std.mem.indexOf(u8, h_content, "int32_t add(int32_t a, int32_t b)") != null);
 
     // Verify .kl file exists and has correct content
-    const kl_file = try tmp.dir.openFile("mylib.kl", .{});
+    const kl_file = try tmp_cdir.openFile("mylib.kl", .{});
     defer kl_file.close();
     const kl_content = try kl_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(kl_content);
@@ -3310,7 +3362,7 @@ test "buildFile --lib produces .c, .h, and .kl files" {
     try std.testing.expect(std.mem.indexOf(u8, kl_content, "fn add(a: i32, b: i32) -> i32") != null);
 
     // Verify .json manifest exists and has correct content
-    const json_file = try tmp.dir.openFile("mylib.json", .{});
+    const json_file = try tmp_cdir.openFile("mylib.json", .{});
     defer json_file.close();
     const json_content = try json_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(json_content);
@@ -3325,8 +3377,9 @@ test "buildFile --emit-header produces only .h and .kl (no .c)" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "hdrlib.ki",
         .data =
         \\module hdrlib
@@ -3337,16 +3390,16 @@ test "buildFile --emit-header produces only .h and .kl (no .c)" {
         ,
     });
 
-    const lib_path = try tmp.dir.realpathAlloc(allocator, "hdrlib.ki");
+    const lib_path = try tmp_cdir.realpathAlloc(allocator, "hdrlib.ki");
     defer allocator.free(lib_path);
 
     // Use /dev/null for stdout to avoid interfering with zig build test's --listen=- protocol
-    const dev_null = try std.fs.cwd().openFile("/dev/null", .{ .mode = .write_only });
+    const dev_null = try compat.cwd().openFile("/dev/null", .{ .mode = .write_only });
     defer dev_null.close();
-    try buildFileWithIO(allocator, lib_path, null, false, false, true, false, dev_null, std.fs.File.stderr());
+    try buildFileWithIO(allocator, lib_path, null, false, false, true, false, dev_null, compat.File.stderr());
 
     // .h should exist
-    const h_file = try tmp.dir.openFile("hdrlib.h", .{});
+    const h_file = try tmp_cdir.openFile("hdrlib.h", .{});
     defer h_file.close();
     const h_content = try h_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(h_content);
@@ -3354,7 +3407,7 @@ test "buildFile --emit-header produces only .h and .kl (no .c)" {
     try std.testing.expect(std.mem.indexOf(u8, h_content, "double scale(double x)") != null);
 
     // .kl should exist
-    const kl_file = try tmp.dir.openFile("hdrlib.kl", .{});
+    const kl_file = try tmp_cdir.openFile("hdrlib.kl", .{});
     defer kl_file.close();
     const kl_content = try kl_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(kl_content);
@@ -3362,7 +3415,7 @@ test "buildFile --emit-header produces only .h and .kl (no .c)" {
     try std.testing.expect(std.mem.indexOf(u8, kl_content, "fn scale(x: f64) -> f64") != null);
 
     // .c should NOT exist (emit-header skips codegen)
-    const c_result = tmp.dir.openFile("hdrlib.c", .{});
+    const c_result = tmp_cdir.openFile("hdrlib.c", .{});
     if (c_result) |f| {
         f.close();
         return error.UnexpectedFile; // .c should not exist
@@ -3376,8 +3429,9 @@ test "buildFile --manifest produces only .json (no .c/.h/.kl)" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "mlib.ki",
         .data =
         \\module mlib
@@ -3392,15 +3446,15 @@ test "buildFile --manifest produces only .json (no .c/.h/.kl)" {
         ,
     });
 
-    const lib_path = try tmp.dir.realpathAlloc(allocator, "mlib.ki");
+    const lib_path = try tmp_cdir.realpathAlloc(allocator, "mlib.ki");
     defer allocator.free(lib_path);
 
-    const dev_null = try std.fs.cwd().openFile("/dev/null", .{ .mode = .write_only });
+    const dev_null = try compat.cwd().openFile("/dev/null", .{ .mode = .write_only });
     defer dev_null.close();
-    try buildFileWithIO(allocator, lib_path, null, false, false, false, true, dev_null, std.fs.File.stderr());
+    try buildFileWithIO(allocator, lib_path, null, false, false, false, true, dev_null, compat.File.stderr());
 
     // .json should exist and have correct content
-    const json_file = try tmp.dir.openFile("mlib.json", .{});
+    const json_file = try tmp_cdir.openFile("mlib.json", .{});
     defer json_file.close();
     const json_content = try json_file.readToEndAlloc(allocator, 8192);
     defer allocator.free(json_content);
@@ -3412,15 +3466,15 @@ test "buildFile --manifest produces only .json (no .c/.h/.kl)" {
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"string\"") != null);
 
     // .c, .h, .kl should NOT exist
-    if (tmp.dir.openFile("mlib.c", .{})) |f| {
+    if (tmp_cdir.openFile("mlib.c", .{})) |f| {
         f.close();
         return error.UnexpectedFile;
     } else |_| {}
-    if (tmp.dir.openFile("mlib.h", .{})) |f| {
+    if (tmp_cdir.openFile("mlib.h", .{})) |f| {
         f.close();
         return error.UnexpectedFile;
     } else |_| {}
-    if (tmp.dir.openFile("mlib.kl", .{})) |f| {
+    if (tmp_cdir.openFile("mlib.kl", .{})) |f| {
         f.close();
         return error.UnexpectedFile;
     } else |_| {}
@@ -3431,8 +3485,9 @@ test "buildFile --lib end-to-end with mixed types" {
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const tmp_cdir = compat.Dir{ .handle = tmp.dir.handle };
 
-    try tmp.dir.writeFile(.{
+    try tmp_cdir.writeFile(.{
         .sub_path = "mixlib.ki",
         .data =
         \\module mixlib
@@ -3455,19 +3510,19 @@ test "buildFile --lib end-to-end with mixed types" {
         ,
     });
 
-    const lib_path = try tmp.dir.realpathAlloc(allocator, "mixlib.ki");
+    const lib_path = try tmp_cdir.realpathAlloc(allocator, "mixlib.ki");
     defer allocator.free(lib_path);
 
-    const dev_null = try std.fs.cwd().openFile("/dev/null", .{ .mode = .write_only });
+    const dev_null = try compat.cwd().openFile("/dev/null", .{ .mode = .write_only });
     defer dev_null.close();
-    try buildFileWithIO(allocator, lib_path, null, false, true, false, false, dev_null, std.fs.File.stderr());
+    try buildFileWithIO(allocator, lib_path, null, false, true, false, false, dev_null, compat.File.stderr());
 
     // Verify all four output files exist
-    const c_file = try tmp.dir.openFile("mixlib.c", .{});
+    const c_file = try tmp_cdir.openFile("mixlib.c", .{});
     c_file.close();
 
     // .h: verify typed declarations
-    const h_file = try tmp.dir.openFile("mixlib.h", .{});
+    const h_file = try tmp_cdir.openFile("mixlib.h", .{});
     defer h_file.close();
     const h_content = try h_file.readToEndAlloc(allocator, 16384);
     defer allocator.free(h_content);
@@ -3479,7 +3534,7 @@ test "buildFile --lib end-to-end with mixed types" {
     try std.testing.expect(std.mem.indexOf(u8, h_content, "void kira_free(void* ptr)") != null);
 
     // .kl: verify extern declarations and string wrappers
-    const kl_file = try tmp.dir.openFile("mixlib.kl", .{});
+    const kl_file = try tmp_cdir.openFile("mixlib.kl", .{});
     defer kl_file.close();
     const kl_content = try kl_file.readToEndAlloc(allocator, 16384);
     defer allocator.free(kl_content);
@@ -3491,7 +3546,7 @@ test "buildFile --lib end-to-end with mixed types" {
     try std.testing.expect(std.mem.indexOf(u8, kl_content, "fn greet_str(") != null);
 
     // .json: verify manifest completeness
-    const json_file = try tmp.dir.openFile("mixlib.json", .{});
+    const json_file = try tmp_cdir.openFile("mixlib.json", .{});
     defer json_file.close();
     const json_content = try json_file.readToEndAlloc(allocator, 16384);
     defer allocator.free(json_content);
@@ -3505,4 +3560,26 @@ test "buildFile --lib end-to-end with mixed types" {
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"f64\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"string\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json_content, "\"return_type\": \"bool\"") != null);
+}
+
+test "main survives writing to a closed pipe" {
+    const fds = try compat.pipeFds();
+    _ = std.c.close(fds[0]);
+
+    const pid = try compat.posixFork();
+    if (pid == 0) {
+        // The test runner handles SIGPIPE itself; a fresh process does not.
+        const default_action: std.posix.Sigaction = .{
+            .handler = .{ .handler = std.posix.SIG.DFL },
+            .mask = std.posix.sigemptyset(),
+            .flags = 0,
+        };
+        std.posix.sigaction(.PIPE, &default_action, null);
+        _ = std.c.dup2(fds[1], std.posix.STDOUT_FILENO);
+        const argv = [_][*:0]const u8{ "kira", "--help" };
+        main(.{ .environ = .empty, .args = .{ .vector = &argv } }) catch std.c._exit(1);
+        std.c._exit(0);
+    }
+    _ = std.c.close(fds[1]);
+    try std.testing.expectEqual(@as(i32, 0), compat.posixWaitpid(pid));
 }

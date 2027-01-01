@@ -169,9 +169,9 @@ pub const Resolver = struct {
         return .{
             .allocator = allocator,
             .table = table,
-            .diagnostics = .{},
+            .diagnostics = .empty,
             .current_module = &.{},
-            .pending_imports = .{},
+            .pending_imports = .empty,
             .first_pass = true,
             .module_loader = null,
             .nesting_depth = 0,
@@ -183,9 +183,9 @@ pub const Resolver = struct {
         return .{
             .allocator = allocator,
             .table = table,
-            .diagnostics = .{},
+            .diagnostics = .empty,
             .current_module = &.{},
-            .pending_imports = .{},
+            .pending_imports = .empty,
             .first_pass = true,
             .module_loader = loader,
             .nesting_depth = 0,
@@ -286,7 +286,7 @@ pub const Resolver = struct {
         // Convert generic params
         var generic_params: ?[]Symbol.GenericParamInfo = null;
         if (func.generic_params) |params| {
-            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo){};
+            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo).empty;
             for (params) |p| {
                 try gp.append(self.allocator, .{
                     .name = p.name,
@@ -297,8 +297,8 @@ pub const Resolver = struct {
         }
 
         // Collect parameter info
-        var param_types = std.ArrayListUnmanaged(*Type){};
-        var param_names = std.ArrayListUnmanaged([]const u8){};
+        var param_types = std.ArrayListUnmanaged(*Type).empty;
+        var param_names = std.ArrayListUnmanaged([]const u8).empty;
         for (func.parameters) |p| {
             try param_types.append(self.allocator, p.param_type);
             try param_names.append(self.allocator, p.name);
@@ -307,7 +307,7 @@ pub const Resolver = struct {
         // Convert where clause constraints
         var where_clause: ?[]Symbol.WhereConstraintInfo = null;
         if (func.where_clause) |wc| {
-            var constraints = std.ArrayListUnmanaged(Symbol.WhereConstraintInfo){};
+            var constraints = std.ArrayListUnmanaged(Symbol.WhereConstraintInfo).empty;
             for (wc) |constraint| {
                 try constraints.append(self.allocator, .{
                     .type_param = constraint.type_param,
@@ -350,7 +350,7 @@ pub const Resolver = struct {
         // Convert generic params
         var generic_params: ?[]Symbol.GenericParamInfo = null;
         if (type_decl.generic_params) |params| {
-            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo){};
+            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo).empty;
             for (params) |p| {
                 try gp.append(self.allocator, .{
                     .name = p.name,
@@ -363,12 +363,12 @@ pub const Resolver = struct {
         // Convert type definition
         const def_kind: Symbol.TypeDefKind = switch (type_decl.definition) {
             .sum_type => |s| blk: {
-                var variants = std.ArrayListUnmanaged(Symbol.VariantInfo){};
+                var variants = std.ArrayListUnmanaged(Symbol.VariantInfo).empty;
                 for (s.variants) |v| {
                     const fields: ?Symbol.VariantFields = if (v.fields) |vf| switch (vf) {
                         .tuple_fields => |tf| .{ .tuple_fields = tf },
                         .record_fields => |rf| inner: {
-                            var record_fields = std.ArrayListUnmanaged(Symbol.RecordFieldInfo){};
+                            var record_fields = std.ArrayListUnmanaged(Symbol.RecordFieldInfo).empty;
                             for (rf) |f| {
                                 try record_fields.append(self.allocator, .{
                                     .name = f.name,
@@ -389,7 +389,7 @@ pub const Resolver = struct {
                 break :blk .{ .sum_type = .{ .variants = try variants.toOwnedSlice(self.allocator) } };
             },
             .product_type => |p| blk: {
-                var fields = std.ArrayListUnmanaged(Symbol.RecordFieldInfo){};
+                var fields = std.ArrayListUnmanaged(Symbol.RecordFieldInfo).empty;
                 for (p.fields) |f| {
                     try fields.append(self.allocator, .{
                         .name = f.name,
@@ -469,7 +469,7 @@ pub const Resolver = struct {
         // Convert generic params
         var generic_params: ?[]Symbol.GenericParamInfo = null;
         if (trait_decl.generic_params) |params| {
-            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo){};
+            var gp = std.ArrayListUnmanaged(Symbol.GenericParamInfo).empty;
             for (params) |p| {
                 try gp.append(self.allocator, .{
                     .name = p.name,
@@ -480,11 +480,11 @@ pub const Resolver = struct {
         }
 
         // Convert methods
-        var methods = std.ArrayListUnmanaged(Symbol.TraitMethodInfo){};
+        var methods = std.ArrayListUnmanaged(Symbol.TraitMethodInfo).empty;
         for (trait_decl.methods) |m| {
             var method_generic_params: ?[]Symbol.GenericParamInfo = null;
             if (m.generic_params) |params| {
-                var mgp = std.ArrayListUnmanaged(Symbol.GenericParamInfo){};
+                var mgp = std.ArrayListUnmanaged(Symbol.GenericParamInfo).empty;
                 for (params) |p| {
                     try mgp.append(self.allocator, .{
                         .name = p.name,
@@ -494,8 +494,8 @@ pub const Resolver = struct {
                 method_generic_params = try mgp.toOwnedSlice(self.allocator);
             }
 
-            var param_types = std.ArrayListUnmanaged(*Type){};
-            var param_names = std.ArrayListUnmanaged([]const u8){};
+            var param_types = std.ArrayListUnmanaged(*Type).empty;
+            var param_names = std.ArrayListUnmanaged([]const u8).empty;
             for (m.parameters) |p| {
                 try param_types.append(self.allocator, p.param_type);
                 try param_names.append(self.allocator, p.name);
@@ -561,7 +561,7 @@ pub const Resolver = struct {
         }
 
         // Resolve methods
-        var method_ids = std.ArrayListUnmanaged(SymbolId){};
+        var method_ids = std.ArrayListUnmanaged(SymbolId).empty;
         for (impl_block.methods) |*method| {
             const method_span = Span{
                 .start = method.parameters[0].span.start,
@@ -580,7 +580,7 @@ pub const Resolver = struct {
         // Convert where clause constraints for impl
         var impl_where_clause: ?[]Symbol.WhereConstraintInfo = null;
         if (impl_block.where_clause) |wc| {
-            var wc_list = std.ArrayListUnmanaged(Symbol.WhereConstraintInfo){};
+            var wc_list = std.ArrayListUnmanaged(Symbol.WhereConstraintInfo).empty;
             for (wc) |constraint| {
                 try wc_list.append(self.allocator, .{
                     .type_param = constraint.type_param,
@@ -611,7 +611,7 @@ pub const Resolver = struct {
         const module_scope_id = try self.table.enterScope(.module);
 
         // Build module path string for registration
-        var path_builder = std.ArrayListUnmanaged(u8){};
+        var path_builder = std.ArrayListUnmanaged(u8).empty;
         for (module_decl.path, 0..) |segment, i| {
             if (i > 0) try path_builder.append(self.allocator, '.');
             try path_builder.appendSlice(self.allocator, segment);
@@ -739,7 +739,7 @@ pub const Resolver = struct {
         span: Span,
     ) ResolveError!void {
         // Look up the module being imported
-        var path_builder = std.ArrayListUnmanaged(u8){};
+        var path_builder = std.ArrayListUnmanaged(u8).empty;
         errdefer path_builder.deinit(self.allocator);
         for (import_decl.path, 0..) |segment, i| {
             if (i > 0) try path_builder.append(self.allocator, '.');

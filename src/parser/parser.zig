@@ -62,7 +62,7 @@ pub const Parser = struct {
             .allocator = allocator,
             .tokens = tokens,
             .current = 0,
-            .errors = .{},
+            .errors = .empty,
             .nesting_depth = 0,
         };
     }
@@ -88,9 +88,9 @@ pub const Parser = struct {
     /// Parse a complete program
     pub fn parseProgram(self: *Parser) ParseError!Program {
         var module_decl: ?Declaration.ModuleDecl = null;
-        var imports = std.ArrayListUnmanaged(Declaration.ImportDecl){};
+        var imports = std.ArrayListUnmanaged(Declaration.ImportDecl).empty;
         errdefer imports.deinit(self.allocator);
-        var declarations = std.ArrayListUnmanaged(Declaration){};
+        var declarations = std.ArrayListUnmanaged(Declaration).empty;
         errdefer declarations.deinit(self.allocator);
         var module_doc: ?[]const u8 = null;
 
@@ -99,7 +99,7 @@ pub const Parser = struct {
 
         // Collect module doc comments (multiple //! lines)
         if (self.check(.module_doc_comment)) {
-            var doc_parts = std.ArrayListUnmanaged([]const u8){};
+            var doc_parts = std.ArrayListUnmanaged([]const u8).empty;
             defer doc_parts.deinit(self.allocator);
             while (self.check(.module_doc_comment)) {
                 try doc_parts.append(self.allocator, self.advance().lexeme);
@@ -158,7 +158,7 @@ pub const Parser = struct {
 
         // Collect doc comments (multiple /// lines)
         if (self.check(.doc_comment)) {
-            var doc_parts = std.ArrayListUnmanaged([]const u8){};
+            var doc_parts = std.ArrayListUnmanaged([]const u8).empty;
             defer doc_parts.deinit(self.allocator);
             while (self.check(.doc_comment)) {
                 try doc_parts.append(self.allocator, self.advance().lexeme);
@@ -218,7 +218,7 @@ pub const Parser = struct {
     fn parseModuleDecl(self: *Parser) ParseError!Declaration.ModuleDecl {
         _ = self.advance(); // consume 'module'
 
-        var path = std.ArrayListUnmanaged([]const u8){};
+        var path = std.ArrayListUnmanaged([]const u8).empty;
         errdefer path.deinit(self.allocator);
 
         // Parse first segment
@@ -239,7 +239,7 @@ pub const Parser = struct {
     fn parseImportDecl(self: *Parser) ParseError!Declaration.ImportDecl {
         _ = self.advance(); // consume 'import'
 
-        var path = std.ArrayListUnmanaged([]const u8){};
+        var path = std.ArrayListUnmanaged([]const u8).empty;
         errdefer path.deinit(self.allocator);
 
         // Parse path
@@ -257,7 +257,7 @@ pub const Parser = struct {
         // Parse optional import items
         var items: ?[]Declaration.ImportItem = null;
         if (self.match(.left_brace)) {
-            var item_list = std.ArrayListUnmanaged(Declaration.ImportItem){};
+            var item_list = std.ArrayListUnmanaged(Declaration.ImportItem).empty;
             errdefer item_list.deinit(self.allocator);
 
             self.skipNewlines(); // Allow multi-line imports
@@ -352,7 +352,7 @@ pub const Parser = struct {
     fn parseOptionalGenericParams(self: *Parser) ParseError!?[]Declaration.GenericParam {
         if (!self.match(.left_bracket)) return null;
 
-        var params = std.ArrayListUnmanaged(Declaration.GenericParam){};
+        var params = std.ArrayListUnmanaged(Declaration.GenericParam).empty;
         errdefer params.deinit(self.allocator);
 
         if (!self.check(.right_bracket)) {
@@ -374,7 +374,7 @@ pub const Parser = struct {
 
         var constraints: ?[][]const u8 = null;
         if (self.match(.colon)) {
-            var bounds = std.ArrayListUnmanaged([]const u8){};
+            var bounds = std.ArrayListUnmanaged([]const u8).empty;
             errdefer bounds.deinit(self.allocator);
 
             try bounds.append(self.allocator, try self.consumeIdentifier("expected trait bound"));
@@ -394,7 +394,7 @@ pub const Parser = struct {
     }
 
     fn parseParameters(self: *Parser) ParseError![]Declaration.Parameter {
-        var params = std.ArrayListUnmanaged(Declaration.Parameter){};
+        var params = std.ArrayListUnmanaged(Declaration.Parameter).empty;
         errdefer params.deinit(self.allocator);
 
         if (!self.check(.right_paren)) {
@@ -431,7 +431,7 @@ pub const Parser = struct {
     fn parseOptionalWhereClause(self: *Parser) ParseError!?[]Declaration.WhereConstraint {
         if (!self.match(.where)) return null;
 
-        var constraints = std.ArrayListUnmanaged(Declaration.WhereConstraint){};
+        var constraints = std.ArrayListUnmanaged(Declaration.WhereConstraint).empty;
         errdefer constraints.deinit(self.allocator);
 
         try constraints.append(self.allocator, try self.parseWhereConstraint());
@@ -449,7 +449,7 @@ pub const Parser = struct {
 
         try self.consume(.colon, "expected ':' after type parameter");
 
-        var bounds = std.ArrayListUnmanaged([]const u8){};
+        var bounds = std.ArrayListUnmanaged([]const u8).empty;
         errdefer bounds.deinit(self.allocator);
 
         try bounds.append(self.allocator, try self.consumeIdentifier("expected trait bound"));
@@ -500,7 +500,7 @@ pub const Parser = struct {
     }
 
     fn parseSumType(self: *Parser) ParseError!Declaration.SumType {
-        var variants = std.ArrayListUnmanaged(Declaration.Variant){};
+        var variants = std.ArrayListUnmanaged(Declaration.Variant).empty;
         errdefer variants.deinit(self.allocator);
 
         while (self.match(.pipe)) {
@@ -522,7 +522,7 @@ pub const Parser = struct {
 
         if (self.match(.left_paren)) {
             // Tuple-style variant: Variant(Type1, Type2)
-            var tuple_fields = std.ArrayListUnmanaged(*Type){};
+            var tuple_fields = std.ArrayListUnmanaged(*Type).empty;
             errdefer tuple_fields.deinit(self.allocator);
 
             if (!self.check(.right_paren)) {
@@ -556,7 +556,7 @@ pub const Parser = struct {
     fn parseRecordFields(self: *Parser) ParseError![]Declaration.RecordField {
         try self.consume(.left_brace, "expected '{'");
 
-        var fields = std.ArrayListUnmanaged(Declaration.RecordField){};
+        var fields = std.ArrayListUnmanaged(Declaration.RecordField).empty;
         errdefer fields.deinit(self.allocator);
 
         self.skipNewlines();
@@ -600,7 +600,7 @@ pub const Parser = struct {
         // Parse optional super traits: trait Ord: Eq
         var super_traits: ?[][]const u8 = null;
         if (self.match(.colon)) {
-            var supers = std.ArrayListUnmanaged([]const u8){};
+            var supers = std.ArrayListUnmanaged([]const u8).empty;
             errdefer supers.deinit(self.allocator);
 
             try supers.append(self.allocator, try self.consumeIdentifier("expected trait name"));
@@ -616,7 +616,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{' before trait body");
         self.skipNewlines();
 
-        var methods = std.ArrayListUnmanaged(Declaration.TraitMethod){};
+        var methods = std.ArrayListUnmanaged(Declaration.TraitMethod).empty;
         errdefer methods.deinit(self.allocator);
 
         while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -697,7 +697,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{' before impl body");
         self.skipNewlines();
 
-        var methods = std.ArrayListUnmanaged(Declaration.FunctionDecl){};
+        var methods = std.ArrayListUnmanaged(Declaration.FunctionDecl).empty;
         errdefer methods.deinit(self.allocator);
 
         while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -844,7 +844,7 @@ pub const Parser = struct {
 
         // Check for generic arguments: Type[A, B]
         if (self.match(.left_bracket)) {
-            var args = std.ArrayListUnmanaged(*Type){};
+            var args = std.ArrayListUnmanaged(*Type).empty;
             errdefer args.deinit(self.allocator);
 
             if (!self.check(.right_bracket)) {
@@ -889,7 +889,7 @@ pub const Parser = struct {
 
         // Path type: std.list.List
         if (self.check(.dot)) {
-            var segments = std.ArrayListUnmanaged([]const u8){};
+            var segments = std.ArrayListUnmanaged([]const u8).empty;
             errdefer segments.deinit(self.allocator);
             try segments.append(self.allocator, name);
 
@@ -901,7 +901,7 @@ pub const Parser = struct {
             // Check for generic arguments on path type
             var generic_args: ?[]*Type = null;
             if (self.match(.left_bracket)) {
-                var args = std.ArrayListUnmanaged(*Type){};
+                var args = std.ArrayListUnmanaged(*Type).empty;
                 errdefer args.deinit(self.allocator);
 
                 if (!self.check(.right_bracket)) {
@@ -938,7 +938,7 @@ pub const Parser = struct {
         try self.consume(.fn_keyword, "expected 'fn'");
         try self.consume(.left_paren, "expected '(' after 'fn'");
 
-        var param_types = std.ArrayListUnmanaged(*Type){};
+        var param_types = std.ArrayListUnmanaged(*Type).empty;
         errdefer param_types.deinit(self.allocator);
 
         if (!self.check(.right_paren)) {
@@ -966,7 +966,7 @@ pub const Parser = struct {
         const start = self.peek().span;
         try self.consume(.left_paren, "expected '('");
 
-        var types = std.ArrayListUnmanaged(*Type){};
+        var types = std.ArrayListUnmanaged(*Type).empty;
         errdefer types.deinit(self.allocator);
 
         if (!self.check(.right_paren)) {
@@ -1230,7 +1230,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{' after match subject");
         self.skipNewlines();
 
-        var arms = std.ArrayListUnmanaged(Statement.MatchArm){};
+        var arms = std.ArrayListUnmanaged(Statement.MatchArm).empty;
         errdefer arms.deinit(self.allocator);
 
         while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -1322,7 +1322,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{'");
         self.skipNewlines();
 
-        var statements = std.ArrayListUnmanaged(Statement){};
+        var statements = std.ArrayListUnmanaged(Statement).empty;
         errdefer statements.deinit(self.allocator);
 
         while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -1674,7 +1674,7 @@ pub const Parser = struct {
     }
 
     fn parseTypeArgumentsInner(self: *Parser) ParseError!?[]*Type {
-        var args = std.ArrayListUnmanaged(*Type){};
+        var args = std.ArrayListUnmanaged(*Type).empty;
         errdefer args.deinit(self.allocator);
 
         if (!self.check(.right_bracket)) {
@@ -1690,7 +1690,7 @@ pub const Parser = struct {
     }
 
     fn parseArguments(self: *Parser) ParseError![]*Expression {
-        var args = std.ArrayListUnmanaged(*Expression){};
+        var args = std.ArrayListUnmanaged(*Expression).empty;
         errdefer args.deinit(self.allocator);
 
         self.skipNewlines(); // Allow newline after opening paren
@@ -1812,7 +1812,7 @@ pub const Parser = struct {
             // Check for tuple vs grouped
             if (self.match(.comma)) {
                 // Tuple
-                var elements = std.ArrayListUnmanaged(*Expression){};
+                var elements = std.ArrayListUnmanaged(*Expression).empty;
                 errdefer elements.deinit(self.allocator);
                 try elements.append(self.allocator, first);
 
@@ -1838,7 +1838,7 @@ pub const Parser = struct {
 
         // Array literal
         if (self.match(.left_bracket)) {
-            var elements = std.ArrayListUnmanaged(*Expression){};
+            var elements = std.ArrayListUnmanaged(*Expression).empty;
             errdefer elements.deinit(self.allocator);
 
             self.skipNewlines(); // Allow newline after opening bracket
@@ -1885,7 +1885,7 @@ pub const Parser = struct {
             if (isUpperCase(name[0])) {
                 if (self.match(.left_paren)) {
                     // Variant with arguments
-                    var args = std.ArrayListUnmanaged(*Expression){};
+                    var args = std.ArrayListUnmanaged(*Expression).empty;
                     errdefer args.deinit(self.allocator);
 
                     self.skipNewlines();
@@ -1973,7 +1973,7 @@ pub const Parser = struct {
         try self.consume(.fn_keyword, "expected 'fn'");
         try self.consume(.left_paren, "expected '(' after 'fn'");
 
-        var parameters = std.ArrayListUnmanaged(Expression.Parameter){};
+        var parameters = std.ArrayListUnmanaged(Expression.Parameter).empty;
         errdefer parameters.deinit(self.allocator);
 
         if (!self.check(.right_paren)) {
@@ -2065,7 +2065,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{' after match subject");
         self.skipNewlines();
 
-        var arms = std.ArrayListUnmanaged(Expression.MatchExprArm){};
+        var arms = std.ArrayListUnmanaged(Expression.MatchExprArm).empty;
         errdefer arms.deinit(self.allocator);
 
         while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -2112,7 +2112,7 @@ pub const Parser = struct {
             self.check(.while_keyword) or self.check(.for_keyword))
         {
             // Parse as block
-            var stmts = std.ArrayListUnmanaged(Statement){};
+            var stmts = std.ArrayListUnmanaged(Statement).empty;
             errdefer stmts.deinit(self.allocator);
 
             while (!self.check(.right_brace) and !self.isAtEnd()) {
@@ -2137,7 +2137,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{'");
         self.skipNewlines();
 
-        var fields = std.ArrayListUnmanaged(Expression.FieldInit){};
+        var fields = std.ArrayListUnmanaged(Expression.FieldInit).empty;
         errdefer fields.deinit(self.allocator);
 
         if (!self.check(.right_brace)) {
@@ -2186,7 +2186,7 @@ pub const Parser = struct {
         var left = try self.parsePrimaryPattern();
 
         while (self.match(.pipe)) {
-            var patterns = std.ArrayListUnmanaged(*Pattern){};
+            var patterns = std.ArrayListUnmanaged(*Pattern).empty;
             errdefer patterns.deinit(self.allocator);
             try patterns.append(self.allocator, try self.allocPattern(left));
 
@@ -2294,7 +2294,7 @@ pub const Parser = struct {
 
         // Tuple pattern: (a, b, c)
         if (self.match(.left_paren)) {
-            var elements = std.ArrayListUnmanaged(*Pattern){};
+            var elements = std.ArrayListUnmanaged(*Pattern).empty;
             errdefer elements.deinit(self.allocator);
 
             if (!self.check(.right_paren)) {
@@ -2329,7 +2329,7 @@ pub const Parser = struct {
 
             // Constructor pattern with arguments: Some(x)
             if (isUpperCase(name[0]) and self.match(.left_paren)) {
-                var args = std.ArrayListUnmanaged(Pattern.PatternArg){};
+                var args = std.ArrayListUnmanaged(Pattern.PatternArg).empty;
                 errdefer args.deinit(self.allocator);
 
                 if (!self.check(.right_paren)) {
@@ -2378,7 +2378,7 @@ pub const Parser = struct {
         try self.consume(.left_brace, "expected '{'");
         self.skipNewlines();
 
-        var fields = std.ArrayListUnmanaged(Pattern.RecordFieldPattern){};
+        var fields = std.ArrayListUnmanaged(Pattern.RecordFieldPattern).empty;
         errdefer fields.deinit(self.allocator);
         var has_rest = false;
 
@@ -2636,7 +2636,7 @@ pub const Parser = struct {
     /// Parse an interpolated string into literal fragments and expression parts.
     /// Interpolation uses `${expr}` syntax.
     fn parseInterpolatedString(self: *Parser, content: []const u8, span: Span) ParseError!Expression {
-        var parts = std.ArrayListUnmanaged(Expression.InterpolatedPart){};
+        var parts = std.ArrayListUnmanaged(Expression.InterpolatedPart).empty;
 
         var i: usize = 0;
         var literal_start: usize = 0;
@@ -2766,7 +2766,7 @@ pub const Parser = struct {
         }
 
         // Second pass: process escape sequences
-        var result = std.ArrayListUnmanaged(u8){};
+        var result = std.ArrayListUnmanaged(u8).empty;
         errdefer result.deinit(self.allocator);
 
         var i: usize = 0;

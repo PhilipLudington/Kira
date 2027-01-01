@@ -134,10 +134,10 @@ pub fn parse(allocator: Allocator, source: []const u8) ParseError!ParseResult {
         .package_version = null,
         .package_description = null,
         .package_license = null,
-        .package_authors = .{},
-        .modules = .{},
-        .dependencies = .{},
-        .exports = .{},
+        .package_authors = .empty,
+        .modules = .empty,
+        .dependencies = .empty,
+        .exports = .empty,
     };
     errdefer result.deinit(allocator);
 

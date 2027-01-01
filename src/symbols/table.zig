@@ -57,12 +57,12 @@ pub const SymbolTable = struct {
     pub fn init(allocator: Allocator) SymbolTable {
         var table = SymbolTable{
             .allocator = allocator,
-            .symbols = .{},
-            .scopes = .{},
+            .symbols = .empty,
+            .scopes = .empty,
             .current_scope_id = 0,
-            .module_scopes = .{},
-            .implementations = .{},
-            .builtin_type_allocs = .{},
+            .module_scopes = .empty,
+            .implementations = .empty,
+            .builtin_type_allocs = .empty,
         };
 
         // Create global scope
@@ -518,7 +518,7 @@ pub const SymbolTable = struct {
         allocator: Allocator,
         type_name: []const u8,
     ) ![]ImplInfo {
-        var result = std.ArrayListUnmanaged(ImplInfo){};
+        var result = std.ArrayListUnmanaged(ImplInfo).empty;
 
         for (self.implementations.items) |impl| {
             switch (impl.target_type.kind) {
@@ -615,7 +615,7 @@ pub const SymbolTable = struct {
         scope_id: ScopeId,
     ) ![]Symbol {
         const scope = self.getScope(scope_id) orelse return error.InvalidScope;
-        var result = std.ArrayListUnmanaged(Symbol){};
+        var result = std.ArrayListUnmanaged(Symbol).empty;
 
         var it = scope.symbols.valueIterator();
         while (it.next()) |symbol_id| {
@@ -632,7 +632,7 @@ pub const SymbolTable = struct {
     /// Walks up the scope chain collecting names for "Did you mean?" suggestions.
     /// Caller owns the returned slice.
     pub fn getVisibleNames(self: *SymbolTable, allocator: Allocator) ![]const []const u8 {
-        var names = std.ArrayListUnmanaged([]const u8){};
+        var names = std.ArrayListUnmanaged([]const u8).empty;
         var scope_id: ?ScopeId = self.current_scope_id;
 
         while (scope_id) |id| {

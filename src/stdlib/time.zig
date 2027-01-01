@@ -7,6 +7,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const value_mod = @import("../interpreter/value.zig");
 const root = @import("root.zig");
 
@@ -16,7 +17,7 @@ const BuiltinContext = root.BuiltinContext;
 
 /// Create the std.time module as a record value
 pub fn createModule(allocator: Allocator) !Value {
-    var fields = std.StringArrayHashMapUnmanaged(Value){};
+    var fields = std.StringArrayHashMapUnmanaged(Value).empty;
     errdefer fields.deinit(allocator);
 
     // Effect functions (read system state / cause side effects)
@@ -40,7 +41,7 @@ fn timeNow(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
     _ = ctx;
     if (args.len != 0) return error.ArityMismatch;
 
-    const timestamp = std.time.milliTimestamp();
+    const timestamp = compat.milliTimestamp();
     return Value{ .integer = timestamp };
 }
 
@@ -57,12 +58,17 @@ fn timeSleep(ctx: BuiltinContext, args: []const Value) InterpreterError!Value {
 
     if (ms < 0) return error.InvalidOperation;
 
-    // Convert milliseconds to nanoseconds for std.Thread.sleep
-    // Use checked multiplication to prevent overflow before cast
+    // Convert milliseconds to seconds + remaining nanoseconds for nanosleep.
+    // Use checked multiplication to prevent overflow before cast.
     const product = std.math.mul(i128, ms, std.time.ns_per_ms) catch return error.InvalidOperation;
     if (product < 0 or product > std.math.maxInt(u64)) return error.InvalidOperation;
     const ns: u64 = @intCast(product);
-    std.Thread.sleep(ns);
+    var req: std.c.timespec = .{
+        .sec = @intCast(ns / std.time.ns_per_s),
+        .nsec = @intCast(ns % std.time.ns_per_s),
+    };
+    // nanosleep may be interrupted; ignore leftover remaining time for simplicity.
+    _ = std.c.nanosleep(&req, &req);
 
     return Value{ .void = {} };
 }

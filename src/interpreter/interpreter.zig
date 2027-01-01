@@ -93,7 +93,7 @@ pub const Interpreter = struct {
     /// Bounded to max_entries_per_function to prevent unbounded memory growth.
     pub const MemoCache = struct {
         /// Maps function name to entries for that function
-        entries: std.StringHashMapUnmanaged(FunctionCache) = .{},
+        entries: std.StringHashMapUnmanaged(FunctionCache) = .empty,
 
         /// Maximum number of cached entries per function.
         /// Once reached, new entries are silently not cached (the function still
@@ -108,7 +108,7 @@ pub const Interpreter = struct {
         /// Per-function cache using argument hash for O(1) lookup.
         /// Collisions are handled by storing a list of entries per hash bucket.
         pub const FunctionCache = struct {
-            buckets: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(CacheEntry)) = .{},
+            buckets: std.AutoHashMapUnmanaged(u64, std.ArrayListUnmanaged(CacheEntry)) = .empty,
             count: usize = 0,
         };
 
@@ -145,7 +145,7 @@ pub const Interpreter = struct {
         pub fn store(self: *MemoCache, allocator: Allocator, func_name: []const u8, args: []const Value, result: Value) void {
             const func_cache = self.entries.getOrPut(allocator, func_name) catch return;
             if (!func_cache.found_existing) {
-                func_cache.value_ptr.* = .{};
+                func_cache.value_ptr.* = .{ .buckets = .empty, .count = 0 };
             }
             // Enforce per-function cache size limit
             if (func_cache.value_ptr.count >= max_entries_per_function) return;
@@ -156,7 +156,7 @@ pub const Interpreter = struct {
             const key = hashArgs(args);
             const bucket = func_cache.value_ptr.buckets.getOrPut(allocator, key) catch return;
             if (!bucket.found_existing) {
-                bucket.value_ptr.* = .{};
+                bucket.value_ptr.* = .empty;
             }
             bucket.value_ptr.append(allocator, .{
                 .args = cached_args,
@@ -175,12 +175,12 @@ pub const Interpreter = struct {
             .break_signal = null,
             .tail_call_signal = null,
             .arena = std.heap.ArenaAllocator.init(allocator),
-            .module_exports = .{},
+            .module_exports = .empty,
             .error_context = null,
             .recursion_depth = 0,
             .max_recursion_depth = default_max_recursion_depth,
             .env_args = null,
-            .method_table = .{},
+            .method_table = .empty,
         };
     }
 
@@ -341,7 +341,7 @@ pub const Interpreter = struct {
         declarations: []const Declaration,
         module_env: ?*Environment,
     ) InterpreterError!void {
-        var exports = std.StringHashMapUnmanaged(Value){};
+        var exports = std.StringHashMapUnmanaged(Value).empty;
 
         // Evaluate and store all public declarations from the module
         for (declarations) |*decl| {
@@ -422,7 +422,7 @@ pub const Interpreter = struct {
     pub fn processImport(self: *Interpreter, import_decl: *const Declaration.ImportDecl, env: *Environment) InterpreterError!void {
         // Build the module path from the import path segments
         // e.g., ["mytool", "core"] -> "mytool.core"
-        var path_builder = std.ArrayListUnmanaged(u8){};
+        var path_builder = std.ArrayListUnmanaged(u8).empty;
         defer path_builder.deinit(self.allocator);
 
         for (import_decl.path, 0..) |segment, i| {
@@ -498,7 +498,7 @@ pub const Interpreter = struct {
         if (path.len == 0) return;
 
         // Create the innermost module record with all exports
-        var module_fields = std.StringArrayHashMapUnmanaged(Value){};
+        var module_fields = std.StringArrayHashMapUnmanaged(Value).empty;
 
         // Register all public declarations as fields in the module record
         for (declarations) |*decl| {
@@ -600,7 +600,7 @@ pub const Interpreter = struct {
         while (j > 0) {
             j -= 1;
 
-            var outer_fields = std.StringArrayHashMapUnmanaged(Value){};
+            var outer_fields = std.StringArrayHashMapUnmanaged(Value).empty;
 
             // Read-only: look up existing record at this path level to preserve sibling entries.
             // Navigate: env[path[0]].path[1]...path[j]
@@ -1660,7 +1660,7 @@ pub const Interpreter = struct {
 
     /// Evaluate a record literal
     fn evalRecordLiteral(self: *Interpreter, record: Expression.RecordLiteral, env: *Environment) InterpreterError!Value {
-        var fields = std.StringArrayHashMapUnmanaged(Value){};
+        var fields = std.StringArrayHashMapUnmanaged(Value).empty;
 
         for (record.fields) |field| {
             const value = try self.evalExpression(field.value, env);
@@ -1777,7 +1777,7 @@ pub const Interpreter = struct {
 
     /// Evaluate an interpolated string
     fn evalInterpolatedString(self: *Interpreter, is: Expression.InterpolatedString, env: *Environment) InterpreterError!Value {
-        var result = std.ArrayListUnmanaged(u8){};
+        var result = std.ArrayListUnmanaged(u8).empty;
         const alloc = self.arenaAlloc();
 
         for (is.parts) |part| {
@@ -1927,7 +1927,7 @@ pub const Interpreter = struct {
                 return Value{ .array = new_arr };
             },
             .record => |r| {
-                var new_fields = std.StringArrayHashMapUnmanaged(Value){};
+                var new_fields = std.StringArrayHashMapUnmanaged(Value).empty;
                 try new_fields.ensureTotalCapacity(self.arenaAlloc(), @intCast(r.fields.count()));
                 var it = r.fields.iterator();
                 while (it.next()) |entry| {

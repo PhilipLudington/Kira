@@ -55,7 +55,7 @@ pub fn toCType(kira_type: []const u8) []const u8 {
 /// These are emitted into the generated C source before any Kira functions.
 /// Caller owns the returned slice.
 pub fn generateExternDecls(allocator: Allocator, externs: []const ExternFunction) ![]u8 {
-    var output = std.ArrayListUnmanaged(u8){};
+    var output = std.ArrayListUnmanaged(u8).empty;
     errdefer output.deinit(allocator);
 
     if (externs.len == 0) return output.toOwnedSlice(allocator);
@@ -85,7 +85,7 @@ pub fn generateExternDecls(allocator: Allocator, externs: []const ExternFunction
 /// Generate linker flags for external libraries.
 /// Returns a list of "-l<lib>" flags. Caller owns the returned slice.
 pub fn generateLinkFlags(allocator: Allocator, externs: []const ExternFunction) ![][]const u8 {
-    var libs = std.StringHashMapUnmanaged(void){};
+    var libs = std.StringHashMapUnmanaged(void).empty;
     defer libs.deinit(allocator);
 
     for (externs) |ext| {
@@ -94,7 +94,7 @@ pub fn generateLinkFlags(allocator: Allocator, externs: []const ExternFunction) 
         }
     }
 
-    var flags = std.ArrayListUnmanaged([]const u8){};
+    var flags = std.ArrayListUnmanaged([]const u8).empty;
     errdefer {
         for (flags.items) |f| allocator.free(f);
         flags.deinit(allocator);

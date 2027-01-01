@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const compat = @import("compat");
 const value_mod = @import("value.zig");
 
 const Value = value_mod.Value;
@@ -97,7 +98,7 @@ fn builtinPrint(ctx: BuiltinContext, args: []const Value) InterpreterError!Value
         if (ctx.stdout_capture) |capture| {
             capture.appendSlice(ctx.stdout_capture_alloc.?, output) catch return error.OutOfMemory;
         } else {
-            const stdout = std.fs.File.stdout();
+            const stdout = compat.File.stdout();
             stdout.writeAll(output) catch return error.InvalidOperation;
         }
     }
@@ -109,7 +110,7 @@ fn builtinPrintln(ctx: BuiltinContext, args: []const Value) InterpreterError!Val
     if (ctx.stdout_capture) |capture| {
         capture.appendSlice(ctx.stdout_capture_alloc.?, "\n") catch return error.OutOfMemory;
     } else {
-        const stdout = std.fs.File.stdout();
+        const stdout = compat.File.stdout();
         stdout.writeAll("\n") catch return error.InvalidOperation;
     }
     return Value{ .void = {} };
@@ -377,7 +378,7 @@ fn builtinSplit(ctx: BuiltinContext, args: []const Value) InterpreterError!Value
         else => return error.TypeMismatch,
     };
 
-    var parts = std.ArrayListUnmanaged(Value){};
+    var parts = std.ArrayListUnmanaged(Value).empty;
     var iter = std.mem.splitSequence(u8, str, delim);
     while (iter.next()) |part| {
         parts.append(ctx.allocator, Value{ .string = part }) catch return error.OutOfMemory;
@@ -399,7 +400,7 @@ fn builtinJoin(ctx: BuiltinContext, args: []const Value) InterpreterError!Value 
         else => return error.TypeMismatch,
     };
 
-    var result = std.ArrayListUnmanaged(u8){};
+    var result = std.ArrayListUnmanaged(u8).empty;
     for (arr, 0..) |elem, i| {
         if (i > 0) {
             result.appendSlice(ctx.allocator, sep) catch return error.OutOfMemory;
@@ -582,7 +583,7 @@ fn builtinPropTest(ctx: BuiltinContext, args: []const Value) InterpreterError!Va
     if (param_count == 0) return error.ArityMismatch;
 
     // Use a deterministic seed for reproducibility, but vary by run
-    var rng = std.Random.DefaultPrng.init(@bitCast(std.time.timestamp()));
+    var rng = std.Random.DefaultPrng.init(@bitCast(compat.timestamp()));
     var random = rng.random();
 
     // Generate and test

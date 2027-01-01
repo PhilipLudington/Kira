@@ -26,7 +26,7 @@ pub const PrettyPrinter = struct {
     /// Initialize a new pretty printer
     pub fn init(allocator: Allocator) Self {
         return .{
-            .buffer = .{},
+            .buffer = .empty,
             .allocator = allocator,
             .indent_level = 0,
             .indent_str = "  ",

@@ -188,11 +188,11 @@ pub const PatternCompiler = struct {
         subject_type: ResolvedType,
         _: Span, // Used for potential future error context
     ) !ExhaustivenessResult {
-        var missing = std.ArrayListUnmanaged(MissingPattern){};
-        var unreachable_arms = std.ArrayListUnmanaged(usize){};
+        var missing = std.ArrayListUnmanaged(MissingPattern).empty;
+        var unreachable_arms = std.ArrayListUnmanaged(usize).empty;
 
         // Convert patterns to pattern spaces
-        var spaces = std.ArrayListUnmanaged(PatternSpace){};
+        var spaces = std.ArrayListUnmanaged(PatternSpace).empty;
         defer {
             // Free nested allocations in each PatternSpace before freeing the list
             for (spaces.items) |*space| {
@@ -207,7 +207,7 @@ pub const PatternCompiler = struct {
         // Check for unreachable patterns (each pattern should add new coverage)
         // Note: 'covered' contains copies/references to items from 'spaces', so we don't
         // deinit its items separately (they're cleaned up when spaces is cleaned up)
-        var covered = std.ArrayListUnmanaged(PatternSpace){};
+        var covered = std.ArrayListUnmanaged(PatternSpace).empty;
         defer covered.deinit(self.allocator);
         for (spaces.items, 0..) |space, i| {
             if (i > 0) {
@@ -250,7 +250,7 @@ pub const PatternCompiler = struct {
             .bool_literal => |v| .{ .bool_value = v },
 
             .constructor => |ctor| blk: {
-                var args = std.ArrayListUnmanaged(PatternSpace){};
+                var args = std.ArrayListUnmanaged(PatternSpace).empty;
                 if (ctor.arguments) |arguments| {
                     for (arguments) |arg| {
                         const pat = switch (arg) {
@@ -274,7 +274,7 @@ pub const PatternCompiler = struct {
                 // have a type_name and should be treated as constructor patterns
                 // for exhaustiveness checking
                 if (rec.type_name) |type_name| {
-                    var args = std.ArrayListUnmanaged(PatternSpace){};
+                    var args = std.ArrayListUnmanaged(PatternSpace).empty;
                     for (rec.fields) |field| {
                         const field_space = if (field.pattern) |p|
                             try self.patternToSpace(p)
@@ -292,7 +292,7 @@ pub const PatternCompiler = struct {
                 }
 
                 // Regular record pattern (no type name)
-                var fields = std.ArrayListUnmanaged(PatternSpace.FieldSpace){};
+                var fields = std.ArrayListUnmanaged(PatternSpace.FieldSpace).empty;
                 for (rec.fields) |field| {
                     const field_space = if (field.pattern) |p|
                         try self.patternToSpace(p)
@@ -311,7 +311,7 @@ pub const PatternCompiler = struct {
             },
 
             .tuple => |tup| blk: {
-                var elements = std.ArrayListUnmanaged(PatternSpace){};
+                var elements = std.ArrayListUnmanaged(PatternSpace).empty;
                 for (tup.elements) |elem| {
                     try elements.append(self.allocator, try self.patternToSpace(elem));
                 }
@@ -319,7 +319,7 @@ pub const PatternCompiler = struct {
             },
 
             .or_pattern => |orp| blk: {
-                var alternatives = std.ArrayListUnmanaged(PatternSpace){};
+                var alternatives = std.ArrayListUnmanaged(PatternSpace).empty;
                 for (orp.patterns) |alt| {
                     try alternatives.append(self.allocator, try self.patternToSpace(alt));
                 }
@@ -549,7 +549,7 @@ pub const PatternCompiler = struct {
         missing: *std.ArrayListUnmanaged(MissingPattern),
     ) !bool {
         // Track which variants are covered
-        var covered = std.StringHashMapUnmanaged(void){};
+        var covered = std.StringHashMapUnmanaged(void).empty;
         defer covered.deinit(self.allocator);
 
         for (spaces) |space| {
@@ -635,7 +635,7 @@ pub const PatternCompiler = struct {
         }
 
         for (universes) |*u| {
-            u.* = .{};
+            u.* = .empty;
         }
 
         for (element_types, 0..) |elem_type, i| {
@@ -1139,7 +1139,7 @@ test "pattern space creation - wildcard" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1160,7 +1160,7 @@ test "pattern space creation - bool literal" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1182,7 +1182,7 @@ test "bool exhaustiveness - complete" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1212,7 +1212,7 @@ test "bool exhaustiveness - incomplete" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
     defer {
         for (diagnostics.items) |d| {
@@ -1247,7 +1247,7 @@ test "wildcard covers everything" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1275,7 +1275,7 @@ test "integer needs catch-all" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1340,13 +1340,13 @@ test "Option exhaustiveness checking" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
 
     // Test Option checking directly with pattern spaces
-    var missing = std.ArrayListUnmanaged(MissingPattern){};
+    var missing = std.ArrayListUnmanaged(MissingPattern).empty;
     defer missing.deinit(allocator);
 
     // Test complete coverage
@@ -1367,7 +1367,7 @@ test "Option exhaustiveness checking" {
     try std.testing.expectEqual(@as(usize, 0), missing.items.len);
 
     // Test incomplete coverage (missing Some)
-    var missing2 = std.ArrayListUnmanaged(MissingPattern){};
+    var missing2 = std.ArrayListUnmanaged(MissingPattern).empty;
     defer missing2.deinit(allocator);
 
     var incomplete_spaces_arr = [_]PatternSpace{none_space};
@@ -1383,13 +1383,13 @@ test "Result exhaustiveness checking" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
 
     // Test Result checking directly with pattern spaces
-    var missing = std.ArrayListUnmanaged(MissingPattern){};
+    var missing = std.ArrayListUnmanaged(MissingPattern).empty;
     defer missing.deinit(allocator);
 
     // Test complete coverage
@@ -1410,7 +1410,7 @@ test "Result exhaustiveness checking" {
     try std.testing.expectEqual(@as(usize, 0), missing.items.len);
 
     // Test incomplete coverage (missing Err)
-    var missing2 = std.ArrayListUnmanaged(MissingPattern){};
+    var missing2 = std.ArrayListUnmanaged(MissingPattern).empty;
     defer missing2.deinit(allocator);
 
     var incomplete_spaces_arr = [_]PatternSpace{ok_space};
@@ -1439,7 +1439,7 @@ test "identifier pattern covers like wildcard" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1468,7 +1468,7 @@ test "guarded arms do not make subsequent arms unreachable" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
     defer {
         for (diagnostics.items) |d| {
@@ -1509,7 +1509,7 @@ test "unguarded duplicate is still unreachable" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
     defer {
         for (diagnostics.items) |d| {
@@ -1565,7 +1565,7 @@ test "tuple exhaustiveness with finite constructors" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1622,7 +1622,7 @@ test "tuple exhaustiveness with finite constructors" {
         .{ .tuple = t4_elems[0..] },
     };
 
-    var missing = std.ArrayListUnmanaged(MissingPattern){};
+    var missing = std.ArrayListUnmanaged(MissingPattern).empty;
     defer missing.deinit(allocator);
 
     const exhaustive = try compiler.checkTupleExhaustiveness(element_types[0..], spaces[0..], &missing);
@@ -1638,7 +1638,7 @@ test "instantiated constructor universe uses symbol id, not base name" {
     var table = SymbolTable.init(allocator);
     defer table.deinit();
 
-    var diagnostics = std.ArrayListUnmanaged(Diagnostic){};
+    var diagnostics = std.ArrayListUnmanaged(Diagnostic).empty;
     defer diagnostics.deinit(allocator);
 
     var compiler = PatternCompiler.init(allocator, &table, &diagnostics);
@@ -1672,7 +1672,7 @@ test "instantiated constructor universe uses symbol id, not base name" {
         .span = span,
     };
 
-    var universe = std.ArrayListUnmanaged([]const u8){};
+    var universe = std.ArrayListUnmanaged([]const u8).empty;
     defer universe.deinit(allocator);
 
     const ok = try compiler.collectFiniteConstructorUniverse(inst_type, &universe);
