@@ -1,3 +1,3 @@
-- Build: `./run-build.sh`. Test: `./run-tests.sh`. Needs Zig 0.15.2.
+- Build: `./run-build.sh`. Test: `./run-tests.sh`. Needs Zig 0.16.0.
 - The end-to-end codegen tests link generated C against Boehm GC. Without libgc (`brew install bdw-gc` or `apt install libgc-dev`) they fail with `CompileFailed`.
 - The binary is `zig-out/bin/Kira`; the sibling library repos expect it on PATH as `kira`.
