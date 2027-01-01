@@ -4,3 +4,7 @@
       Waits on: Philip
       Check again: 2027-01-08
       Done when: Philip says which to merge, and each is merged or closed
+- [ ] KI-TVQW Decide whether to retire Kira-Toolkit and Kira-Reference; the library repos stop using them once the cleanup PRs merge (from Kira mail `waiting-retire-toolkit`, 2026-12-30)
+      Waits on: Philip
+      Check again: 2027-01-08
+      Done when: Philip decides for each repo
