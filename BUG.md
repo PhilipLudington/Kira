@@ -251,3 +251,24 @@
 **Verified by:** The steps above, against **Expected**.
 
 **Found by:** Kira session, mail `bug-build-undefined-std`, 2026-12-30; reproduced on Zig 0.16 on 2027-01-01.
+
+---
+
+## [ ] Bug KI-GDUG: `std.string.length` crashes the interpreter on invalid UTF-8
+
+**Status:** Open
+
+**System:** string length — stringLength in `src/stdlib/string.zig`
+
+**Description:** `stringLength` assumes every string is valid UTF-8 and counts characters without checking. A string with an invalid byte crashes the interpreter. This is what stops `test_json_testsuite.ki` and `fuzz_json.ki` in kira-json, whose "stack overflow" bugs are really this one.
+
+**Steps to reproduce:**
+1. In kira-json, run `kira run tests/fuzz_json.ki` or `kira run tests/test_json_testsuite.ki`.
+
+**Expected:** No crash on invalid UTF-8.
+
+**Actual:** The interpreter panics. In `fuzz_json.ki` it is `attempt to unwrap error: Utf8InvalidStartByte`, during `test_fuzz_edge_cases`.
+
+**Verified by:** The steps above, against **Expected**.
+
+**Found by:** Kira session, mail `bug-string-length-utf8`, 2026-12-30; reproduced on Zig 0.16 on 2027-01-01.
